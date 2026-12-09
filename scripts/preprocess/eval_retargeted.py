@@ -33,7 +33,7 @@ from src.preprocess.metrics import (
 
 DEFAULT_RAW_ROOT = ROOT / "dataset" / "raw"
 DEFAULT_PROCESSED_ROOT = ROOT / "dataset" / "processed"
-DEFAULT_OUTPUT_DIR = ROOT / "outputs" / "eval"
+DEFAULT_OUTPUT_DIR = ROOT / "outputs" / "preprocess"
 ALL_METHODS = ("m1", "m2", "m3")
 # Raw dataset trials with verified upstream MoCap corruption (LASI/LPSI swapped -> LHJC shifted 20 cm).
 CORRUPTED_TRIALS = frozenset({"S03_V04_D10.csv"})

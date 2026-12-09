@@ -27,7 +27,7 @@ flowchart LR
 ## 二、核心模块详细设计
 
 ### 模块 1：数据解析与 G1 下肢运动学重定向
-- **输入数据**：`S01`–`S12` 共 12 名受试者的 Walking（3/4/5 km/h × 0/5/10 工况）与 Running（6/7/8 km/h）trials。
+- **输入数据**：`S01`–`S12` 共 12 名受试者的 Walking（3/4/5 km/h × 0/5/10% grade，对应 $0^\circ / 2.86^\circ / 5.71^\circ$）与 Running（6/7/8 km/h）trials（QC 剔除原数据集 `LASI/LPSI` 标反损坏试次 `S03_V04_D10`，留存 **143 个有效 trial**，经调优版 M3 形态辨识与轨迹优化定案落盘至 `dataset/processed/`）。
 - **周期切分与质检**：直接利用官方 `GaitEvent`（`RHS/RTO/LHS/LTO`）切分完整步态周期，剔除启停过渡段与异常毛刺。
 - **消除个体差异的重定向管线**：
   1. 读取 `SubjectInfo` 中的 `RLegLength / LLegLength / HipDistance` 及 `SegParams` 体段长度，将 `Landmark`（`RHJC/LHJC/RKJC/LKJC/RAJC/LAJC`）与足部关键点按 G1 腿长比例归一化缩放；
@@ -41,7 +41,9 @@ flowchart LR
 3. **双侧反相对称性（Bilateral Anti-Phase Symmetry）**：左右对称关节移相 $\pi$ 后的相关系数；
 4. **跨受试者一致性（Cross-Subject Consistency）**：重定向后 12 位受试者平均轨线的方差比，验证跨人泛化稳定性。
 
-> **解耦输出**：自动划分出**核心周期集合 $\mathcal{D}_{\text{per}}$**（预期为矢状面 6 DoF：`hip_pitch, knee, ankle_pitch`，并定量检验 `hip_roll` 是否纳入）与**平衡调节集合 $\mathcal{D}_{\text{bal}}$**（交给 RL 自由维持侧向稳定与转向）。
+> **解耦输出（P2 已定量定案）**：经 143 组数据四维定量评分（双口径 HER + 相平面 Orbital Coherence + 双侧反相对称性 BAS + 临床金标准 CMC）及 Hilbert CRP / PCA 低维流形验证，下肢 12 DoF 存在 **0.129 宽自然断层**，跨 12 人、12 细分工况及 M1/M2/M3 三套重定向方法实现 **100% 零例外分离**：
+> - **核心周期集合 $\mathcal{D}_{\text{per}}$（8 DoF）**：`hip_pitch (0.992), knee (0.986), hip_roll (0.939), ankle_pitch (0.935)`；
+> - **平衡调节集合 $\mathcal{D}_{\text{bal}}$（4 DoF）**：`ankle_roll (0.806), hip_yaw (0.761)`（交由 RL 自由维持足底侧向贴合与航向稳定）。
 
 ### 模块 3：条件微分同胚极限环动力系统（核心算法创新）
 借鉴 *OSMPs* (`arXiv:2507.10602`) 与 *ImitationFlow* (`arXiv:2010.13129`) 的思想，面向多工况双足步态设计：
@@ -65,7 +67,7 @@ flowchart LR
   - 向前积分短视野（如 $H=1\text{--}5$ 步，对应 $0.02\text{--}0.10\text{ s}$），输出**既将偏差拉回极限环、又沿切向稳步推进的局部参考状态 $x^{\text{ref}}_{t+1:t+H}$**；
   - 若外力推搡导致步态滞后，局部参考自动贴合当前真实进度，消除全局参考的“时间错位拉扯”。
 - **与 `mjlab` RL 的结合策略**：
-  - **主线先跑通**：局部参考跟踪奖励（Local Trajectory / Vector-Field Tracking Reward）+ 速度/坡度任务奖励 + 平衡/平滑正则 + 上肢开源协同/固定奖励；
+  - **主线先跑通**：局部参考跟踪奖励（Local Trajectory / Vector-Field Tracking Reward）+ **三层解剖功能分层与扰动感知自适应放松**（核心推进层 `hip_pitch / knee` 高权重刚性跟踪；环境耦合周期层 `hip_roll / ankle_pitch` 采用温和权重，遇侧向推搡放松 `hip_roll`、遇不平整地面/接触冲击放松 `ankle_pitch`）+ 速度/坡度任务奖励 + 平衡/平滑正则 + 上肢开源协同/固定奖励；
   - **消融对比 Residual RL**：将极限环输出作为基础先验动作 $a_{\text{lc}}(x_t, c)$，RL 学习残差 $\Delta a$；若 Residual RL 在抗扰/收敛上显著更优，则切换为论文主方法。
 
 ---
@@ -89,7 +91,8 @@ flowchart LR
 | **B3: Latent Harmonic (FLD-style)** | 周期自编码器/傅里叶潜空间局部参考（无显式横向收缩保证） |
 | **Ours-Reward** | 本文条件极限环 + 局部参考跟踪奖励 |
 | **Ours-Residual** | 本文条件极限环基础动作 + Residual RL |
-| **Ablation: All 12-DoF vs Filtered $\mathcal{D}_{\text{per}}$** | 验证周期性自由度解耦的必要性 |
+| **Ablation: 6-DoF vs 8-DoF ($\mathcal{D}_{\text{per}}$) vs 12-DoF** | 验证定量周期性自由度解耦与纳入 `hip_roll` 的必要性 |
+| **Ablation: Fixed Weight vs Disturbance-Adaptive Relaxation** | 验证 `hip_roll / ankle_pitch` 扰动自适应放松在推搡与不平整地面上的收益 |
 | **Ablation: W/ vs W/O Retargeting** | 验证 G1 下肢重定向缓解个体差异的效果 |
 
 > **核心评测指标**：训练样本效率（收敛步数）、步态自然度（相轨线相似度 & CoT 运输成本）、**外力推搡恢复成功率与恢复时间（Push Recovery）**、Walk ↔ Run 连续变速平滑度、0°/5°/10° 斜坡跟踪精度。
@@ -100,8 +103,8 @@ flowchart LR
 
 | 阶段 | 时间 | 核心里程碑与交付物 | 验收标准 |
 | :--- | :--- | :--- | :--- |
-| **P1: 数据体检与重定向** | **Week 1** | 精读数据集原论文确认坡度/坐标定义；编写 `.mat` 解析脚本与 G1 下肢 12-DoF 重定向管线 | 产出 12 人 × 全速度/坡度的 G1 标准步态数据集，MuJoCo 回放无穿模、脚掌贴地自然 |
-| **P2: 周期 DoF 定量分析** | **Week 2** | 实现 4 项周期性定量指标脚本，生成下肢 12-DoF 频谱、相平面、跨人一致性热力图 | 给出明确可辩护的 $\mathcal{D}_{\text{per}}$ 与 $\mathcal{D}_{\text{bal}}$ 划分结论 |
+| **P1: 数据体检与重定向** | **Week 1（已完成）** | 精读数据集原论文确认坡度/坐标定义；实现 M1/M2/M3 重定向管线、全量 429 组评测与调优版 M3 定案 | 产出 143 个有效 G1 标准步态 CSV（`dataset/processed/`），零穿模、平滑度与跨人一致性全场领先 |
+| **P2: 周期 DoF 定量分析** | **Week 2（已完成）** | 实现四维周期性指标 + Hilbert CRP + 临床 CMC + PCA 流形检验，生成 `fig1`–`fig5` 与跨人/跨工况/跨方法验证报告 | 定案 **8-DoF $\mathcal{D}_{\text{per}}$** vs **4-DoF $\mathcal{D}_{\text{bal}}$**（100% 跨人/跨工况零例外分离）与三层自适应放松机制 |
 | **P3: 极限环模型研发** | **Week 3–4** | 实现条件微分同胚极限环（INN + Hopf）并完成离线训练；实现 FLD / Hopf-CPG / 无稳定约束 NODE 离线对比 | 离线重构误差、未见速度/坡度插值、大扰动回归稳定全部达标，且单步推理 < 0.5 ms |
 | **P4: `mjlab` 环境与主线跑通** | **Week 5** | 在 `mjlab` 搭建 29-DoF G1 行走/跑步/斜坡环境；跑通 B0 纯 RL 与 `Ours-Reward` 主线 | G1 能稳定跟踪 3–8 km/h 速度指令，呈现自然周期步态 |
 | **P5: Residual 对比与跨工况扩展** | **Week 6** | 实现 `Ours-Residual` 并与 `Ours-Reward` 对比定型主线；完善 Walk ↔ Run 变速与斜坡课程 | 确定最终主方法，实现平滑 Walk-to-Run 切换与 0–10° 爬坡 |
