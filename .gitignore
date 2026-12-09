@@ -1,0 +1,56 @@
+# ==============================================================================
+# Dataset (keep dataset/processed/ and dataset/Z-references/, ignore raw/interim)
+# ==============================================================================
+dataset/raw/
+dataset/interim/
+# Uncomment below if you also prefer not to track reference PDFs in git:
+# dataset/Z-references/
+
+# ==============================================================================
+# Python & Tooling Caches
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# ==============================================================================
+# Training Checkpoints, Logs & Large Simulation Artifacts (P3-P7)
+# ==============================================================================
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.mp4
+*.avi
+*.mov
+*.mcap
+*.log
+*.tmp
+wandb/
+mlruns/
+runs/
+logs/
+tmp/
+events.out.tfevents.*
+
+# ==============================================================================
+# OS & IDE Files
+# ==============================================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
