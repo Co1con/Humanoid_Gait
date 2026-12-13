@@ -11,6 +11,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from src.config import CSV_COLUMNS, G1_LOWER_JOINTS, SIDES
 from src.preprocess.loader import (
     BoolArray,
     FloatArray,
@@ -23,19 +24,8 @@ from src.preprocess.loader import (
     make_csv_filename,
 )
 
-SIDES = ("left", "right")
-LEG_JOINTS = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
-G1_LOWER_JOINTS = tuple(f"{side}_{joint}_joint" for side in SIDES for joint in LEG_JOINTS)
 ROOT_DOF_COUNT = 5
 STATE_SIZE = ROOT_DOF_COUNT + len(G1_LOWER_JOINTS)
-CSV_COLUMNS = (
-    "time",
-    *(f"joint_angle_{name.removesuffix('_joint')}" for name in G1_LOWER_JOINTS),
-    *(f"root_pelvis_{axis}" for axis in ("x", "y", "z", "qw", "qx", "qy", "qz")),
-    "com_x",
-    "com_y",
-    "com_z",
-)
 DEFAULT_XML = Path(sys.prefix) / "Lib/site-packages/mjlab/asset_zoo/robots/unitree_g1/xmls/g1.xml"
 DIRECTION_WEIGHT = 0.12
 FOOT_ROTATION_WEIGHT = 0.15

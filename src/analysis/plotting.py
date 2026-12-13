@@ -1,13 +1,20 @@
-﻿"""Publication-quality figures for P2 lower-limb periodic DoF discovery."""
+"""Publication figures for lower-limb gait periodicity."""
 
+from __future__ import annotations
+
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import matplotlib
-import numpy as np
+import matplotlib as mpl
 
-matplotlib.use("Agg")
+mpl.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
+from scipy.interpolate import CubicSpline
 
 from src.analysis.periodicity import (
     AUX_CHANNELS,
@@ -15,454 +22,595 @@ from src.analysis.periodicity import (
     TrialCycles,
     compute_cmc,
 )
-from src.preprocess.common import LEG_JOINTS
+from src.config import D_PER_JOINTS, LEG_JOINTS
 from src.preprocess.loader import FloatArray
 
-JOINT_LABELS = {
-    "hip_pitch": "Hip Pitch",
-    "hip_roll": "Hip Roll",
-    "hip_yaw": "Hip Yaw",
-    "knee": "Knee",
-    "ankle_pitch": "Ankle Pitch",
-    "ankle_roll": "Ankle Roll",
+__all__ = [
+    "plot_cross_subject_waveforms",
+    "plot_crp_and_pca",
+    "plot_cyclogram_speeds",
+    "plot_dc_hip_knee_cyclogram",
+    "plot_dc_multi_subject_phase_portraits",
+    "plot_harmonic_spectrum",
+    "plot_method_and_aux",
+    "plot_phase_portraits",
+    "plot_robustness_heatmaps",
+    "plot_scorecard_heatmap",
+]
+
+_JOINTS = ("hip_pitch", "knee", "hip_roll", "ankle_pitch", "ankle_roll", "hip_yaw")
+_BLUE, _GREEN, _ORANGE = "#0072B2", "#009E73", "#D55E00"
+_COLORS = (_BLUE, _GREEN, _ORANGE)
+_TIER = dict(zip(_JOINTS, np.repeat(_COLORS, 2)))
+_RED = "#B62535"
+_PILLARS = ("her_phase", "orbital_coherence", "bas", "cmc_between_rm")
+_STYLE = {
+    "font.family": "sans-serif", "font.sans-serif": ["DejaVu Sans", "Arial"],
+    "font.size": 10.5, "axes.titlesize": 11.5, "axes.labelsize": 10.5,
+    "xtick.labelsize": 9.5, "ytick.labelsize": 9.5, "legend.fontsize": 9.5,
+    "axes.spines.top": False, "axes.spines.right": False, "axes.linewidth": 1.2,
+    "axes.axisbelow": True, "lines.linewidth": 2.4, "grid.alpha": 0.25,
+    "grid.linewidth": 0.6, "legend.frameon": False, "svg.fonttype": "path",
+    "figure.facecolor": "white", "savefig.bbox": None,
 }
-GROUP_COLORS = {
-    "Walk Flat (0%)": "#4C72B0",
-    "Walk Incline (5-10%)": "#55A868",
-    "Run (6-8 km/h)": "#C44E52",
-}
-METHOD_COLORS = {"processed": "#2E8B57", "m1": "#4C72B0", "m2": "#DD8452"}
 
 
-def _apply_style() -> None:
-    plt.rcParams.update(
-        {
-            "font.size": 9.5,
-            "axes.titlesize": 10.5,
-            "axes.labelsize": 9.5,
-            "xtick.labelsize": 8.5,
-            "ytick.labelsize": 8.5,
-            "legend.fontsize": 8.5,
-            "axes.spines.top": False,
-            "axes.spines.right": False,
-            "figure.dpi": 180,
-        }
-    )
+def _save_figure(fig: Figure, output_stem: Path) -> None:
+    try:
+        output_stem.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_stem.with_suffix(".png"), dpi=300)
+        fig.savefig(output_stem.with_suffix(".svg"))
+    finally:
+        plt.close(fig)
 
 
-def plot_periodicity_scorecard(
-    joint_overall: list[dict[str, Any]],
-    joint_by_group: dict[str, list[dict[str, Any]]],
-    output_path: Path,
-) -> None:
-    """Plot Fig 1: 4-metric heatmap scorecard (left) and condition-group composite comparison (right)."""
-    _apply_style()
-    fig, (ax_heat, ax_bar) = plt.subplots(
-        1, 2, figsize=(13.2, 4.8), gridspec_kw={"width_ratios": [1.25, 1.0]}
-    )
-
-    ordered = sorted(joint_overall, key=lambda r: r["composite_score"], reverse=True)
-    joints = [r["joint"] for r in ordered]
-    y_labels = [JOINT_LABELS[j] for j in joints]
-
-    metric_cols = [
-        ("her_phase", "HER\n(Phase, K=3)"),
-        ("orbital_coherence", "Orbital\nCoherence"),
-        ("bas", "Bilateral\nAnti-Phase"),
-        ("cmc_between_rm", "Between-Subj\nCMC (rm)"),
-        ("composite_score", "Composite\nScore"),
-    ]
-    mat = np.array([[r[col] for col, _ in metric_cols] for r in ordered], dtype=float)
-
-    im = ax_heat.imshow(mat, cmap="YlGnBu", vmin=0.2, vmax=1.0, aspect="auto")
-    ax_heat.set_xticks(np.arange(len(metric_cols)))
-    ax_heat.set_xticklabels([lbl for _, lbl in metric_cols])
-    ax_heat.set_yticks(np.arange(len(joints)))
-    ax_heat.set_yticklabels(y_labels)
-    ax_heat.set_title("Lower-Limb Periodicity Scorecard (Overall, 143 Trials)")
-
-    for i in range(mat.shape[0]):
-        for j in range(mat.shape[1]):
-            val = mat[i, j]
-            color = "white" if val > 0.72 else "#1a1a1a"
-            weight = "bold" if j == mat.shape[1] - 1 else "normal"
-            ax_heat.text(j, i, f"{val:.3f}", ha="center", va="center", color=color, fontweight=weight)
-
-    # Mark boundary between periodic and balance sets if both exist.
-    n_per = sum(1 for r in ordered if r["assigned_set"] == "D_per")
-    if 0 < n_per < len(ordered):
-        ax_heat.axhline(n_per - 0.5, color="#D62728", linestyle="--", linewidth=1.8)
-        ax_heat.text(
-            len(metric_cols) - 0.52,
-            n_per - 0.62,
-            "D_per / D_bal boundary",
-            color="#D62728",
-            fontsize=8,
-            ha="right",
-            va="bottom",
-            fontweight="bold",
-        )
-
-    cbar = fig.colorbar(im, ax=ax_heat, fraction=0.045, pad=0.03)
-    cbar.set_label("Score (higher = more periodic)")
-
-    # Right panel: composite score by condition group.
-    groups = list(GROUP_COLORS.keys())
-    x = np.arange(len(joints))
-    width = 0.25
-    for g_idx, group in enumerate(groups):
-        lookup = {r["joint"]: r["composite_score"] for r in joint_by_group[group]}
-        vals = [lookup[j] for j in joints]
-        ax_bar.bar(
-            x + (g_idx - 1) * width,
-            vals,
-            width=width,
-            label=group,
-            color=GROUP_COLORS[group],
-            alpha=0.9,
-        )
-    ax_bar.axhline(0.88, color="#D62728", linestyle=":", linewidth=1.2, label="Threshold (0.88)")
-    ax_bar.set_xticks(x)
-    ax_bar.set_xticklabels(y_labels, rotation=20, ha="right")
-    ax_bar.set_ylim(0.0, 1.08)
-    ax_bar.set_ylabel("Composite Periodicity Score")
-    ax_bar.set_title("Periodicity Stability Across Locomotion Regimes")
-    ax_bar.grid(axis="y", alpha=0.3)
-    ax_bar.legend(frameon=False, loc="lower left")
-
-    fig.tight_layout()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
-    plt.close(fig)
+def _panel(ax: Axes, letter: str) -> None:
+    ax.set_title(f"({letter})", loc="left", fontweight="bold", pad=8)
 
 
-def plot_phase_portraits_and_spectra(
-    rep_cycles: TrialCycles,
-    rep_label: str,
-    output_path: Path,
-) -> None:
-    """Plot Fig 2: normalized (q, dq) phase portraits (top) and phase-domain harmonic spectra (bottom)."""
-    _apply_style()
-    fig, axes = plt.subplots(2, 6, figsize=(16.0, 5.8))
+def _label(name: str) -> str:
+    if name == "knee":
+        return "Knee pitch"
+    return name.replace("_", " ").capitalize()
 
-    cycles_q = rep_cycles.cycles_q[:, :, :6]
-    cycles_dq = rep_cycles.cycles_dq[:, :, :6]
 
-    for j_idx, joint in enumerate(LEG_JOINTS):
-        ax_pp = axes[0, j_idx]
-        q = cycles_q[:, :, j_idx]
-        dq = cycles_dq[:, :, j_idx]
-        qn = (q - np.mean(q)) / max(float(np.std(q)), 1e-12)
-        dqn = (dq - np.mean(dq)) / max(float(np.std(dq)), 1e-12)
-        mean_qn = np.mean(qn, axis=0)
-        mean_dqn = np.mean(dqn, axis=0)
+def _joint(name: str) -> str:
+    return str(name).lower().removeprefix("left_").removeprefix("right_").removesuffix("_joint")
 
-        is_sagittal = joint in ("hip_pitch", "knee", "ankle_pitch")
-        line_color = "#1F77B4" if is_sagittal else "#D95F02"
-        for c_idx in range(min(len(qn), 30)):
-            ax_pp.plot(
-                np.append(qn[c_idx], qn[c_idx, 0]),
-                np.append(dqn[c_idx], dqn[c_idx, 0]),
-                color=line_color,
-                alpha=0.18,
-                linewidth=0.7,
+
+def _ranked(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda row: float(row["composite_score"]), reverse=True)
+
+
+def _channel(values: FloatArray, joint: str) -> FloatArray:
+    """Select the left channel from time-by-joint or cycle-by-time-by-joint data."""
+    a = np.asarray(values, dtype=float)
+    names = [_joint(name) for name in LEG_JOINTS]
+    if a.shape[-1] not in (6, 12) and a.shape[-2] in (6, 12):
+        a = a.swapaxes(-1, -2)
+    if a.shape[-1] == 12 and len(names) == 12:
+        for i, name in enumerate(LEG_JOINTS):
+            if str(name).startswith("left_") and names[i] == joint:
+                return a[..., i]
+    return a[..., names.index(joint)]
+
+
+def _cycles(trial: TrialCycles, joint: str, field: str = "q") -> FloatArray:
+    for key in (field, f"{field}_cycles", f"cycles_{field}", f"{field}_norm"):
+        values = getattr(trial, key, None)
+        if values is not None:
+            return _channel(values, joint)
+    if field == "dq":
+        return np.gradient(_cycles(trial, joint), axis=1)
+    raise AttributeError("TrialCycles must provide normalized joint angle cycles")
+
+
+def _center(curves: FloatArray) -> FloatArray:
+    return curves - curves.mean(axis=-1, keepdims=True)
+
+
+def _cmc_1d(curves: FloatArray) -> float:
+    if len(curves) < 2:
+        return float("nan")
+    return float(compute_cmc(curves[:, :, None], remove_offset=True)[0])
+
+
+def _heatmap(
+    ax: Axes,
+    data: FloatArray,
+    rows: list[str],
+    cols: list[str],
+    *,
+    annotate: bool = False,
+    fmt: str = ".3f",
+    bold_last_col: bool = False,
+    vmin: float = 0.5,
+) -> Any:
+    im = ax.imshow(data, cmap="YlGnBu", vmin=vmin, vmax=1.0, aspect="auto", interpolation="none")
+    ax.set_xticks(range(len(cols)), cols)
+    ax.set_yticks(range(len(rows)), rows)
+    ax.tick_params(length=0, pad=5)
+    ax.spines[:].set_visible(False)
+    if annotate:
+        for (i, j), value in np.ndenumerate(data):
+            ax.text(
+                j,
+                i,
+                f"{value:{fmt}}",
+                ha="center",
+                va="center",
+                fontsize=9.0 if fmt == ".2f" else 9.5,
+                color="white" if value >= 0.80 else "#111111",
+                fontweight="bold" if (bold_last_col and j == len(cols) - 1) else "normal",
             )
-        ax_pp.plot(
-            np.append(mean_qn, mean_qn[0]),
-            np.append(mean_dqn, mean_dqn[0]),
-            color="#111111",
-            linewidth=1.8,
-        )
-        dist_sq = (qn - mean_qn[None, :]) ** 2 + (dqn - mean_dqn[None, :]) ** 2
-        oc = float(np.clip(1.0 - np.mean(dist_sq) / 2.0, 0.0, 1.0))
-        ax_pp.set_title(f"{JOINT_LABELS[joint]}\nOC={oc:.3f}")
-        ax_pp.set_xlim(-2.8, 2.8)
-        ax_pp.set_ylim(-2.8, 2.8)
-        ax_pp.set_aspect("equal", adjustable="box")
-        ax_pp.grid(alpha=0.25)
-        if j_idx == 0:
-            ax_pp.set_ylabel("Norm. angular vel.")
-        ax_pp.set_xlabel("Norm. angle")
-
-        # Bottom row: harmonic power fraction for k = 1..8.
-        ax_sp = axes[1, j_idx]
-        centered = q - np.mean(q, axis=1, keepdims=True)
-        spec = np.fft.rfft(centered, axis=1)
-        power = np.abs(spec[:, 1:]) ** 2
-        power[:, :-1] *= 2.0
-        power_frac = np.mean(power / np.maximum(np.sum(power, axis=1, keepdims=True), 1e-12), axis=0)
-        ks = np.arange(1, 9)
-        colors = [line_color if k <= 3 else "#BBBBBB" for k in ks]
-        ax_sp.bar(ks, power_frac[:8] * 100.0, color=colors, width=0.68)
-        her3 = float(np.sum(power_frac[:3]))
-        ax_sp.set_title(f"HER(K=3)={her3:.3f}")
-        ax_sp.set_xticks(ks)
-        ax_sp.set_ylim(0, 100)
-        ax_sp.grid(axis="y", alpha=0.25)
-        if j_idx == 0:
-            ax_sp.set_ylabel("Harmonic energy (%)")
-        ax_sp.set_xlabel("Harmonic order k")
-
-    fig.suptitle(f"Phase-Plane Orbital Coherence & Harmonic Spectra ({rep_label}, Left Leg)", y=1.01, fontsize=11.5)
-    fig.tight_layout()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
-    plt.close(fig)
+    return im
 
 
-def plot_coordination_and_manifold(
-    speed_mean_curves: dict[int, FloatArray],
-    crp_summary: dict[str, float],
-    pca_vaf: dict[str, FloatArray],
-    output_path: Path,
-) -> None:
-    """Plot Fig 3: Hip-Knee cyclogram across speeds (left), Hilbert CRP DP (mid), PCA VAF (right)."""
-    _apply_style()
-    fig, (ax_cyc, ax_crp, ax_pca) = plt.subplots(1, 3, figsize=(15.0, 4.5))
+@mpl.rc_context(_STYLE)
+def plot_scorecard_heatmap(joint_overall: list[dict[str, Any]], output_stem: Path) -> None:
+    """Rank joints by their four-pillar composite score.
 
-    # Left: Hip-Knee cyclogram across Walk 3-5 and Run 6-8 (flat 0%).
-    cmap = plt.get_cmap("viridis")
-    speeds = sorted(speed_mean_curves.keys())
-    for idx, speed in enumerate(speeds):
-        curve = np.degrees(speed_mean_curves[speed])
-        hip = np.append(curve[:, 0], curve[0, 0])
-        knee = np.append(curve[:, 3], curve[0, 3])
-        style = "-" if speed <= 5 else "--"
-        label = f"{'Walk' if speed <= 5 else 'Run'} {speed} km/h"
-        ax_cyc.plot(hip, knee, linestyle=style, linewidth=1.8, color=cmap(idx / max(len(speeds) - 1, 1)), label=label)
-        ax_cyc.scatter(hip[0], knee[0], color=cmap(idx / max(len(speeds) - 1, 1)), s=24, zorder=5)
-    ax_cyc.set_xlabel("Left Hip Pitch (deg)")
-    ax_cyc.set_ylabel("Left Knee Angle (deg)")
-    ax_cyc.set_title("Hip-Knee Cyclogram Across Speeds (0% Grade)")
-    ax_cyc.grid(alpha=0.25)
-    ax_cyc.legend(frameon=False, ncol=2, loc="upper left", fontsize=7.8)
-
-    # Middle: Hilbert CRP Deviation Phase (deg).
-    pairs = [p[0] for p in CRP_JOINT_PAIRS]
-    dp_vals = [crp_summary[p] for p in pairs]
-    bar_colors = ["#1F77B4" if idx < 3 else "#D95F02" for idx in range(len(pairs))]
-    y_pos = np.arange(len(pairs))
-    ax_crp.barh(y_pos, dp_vals, color=bar_colors, alpha=0.9)
-    ax_crp.set_yticks(y_pos)
-    ax_crp.set_yticklabels(pairs)
-    ax_crp.invert_yaxis()
-    ax_crp.set_xlabel("Deviation Phase (deg, lower = tighter lock)")
-    ax_crp.set_title("Hilbert CRP Phase-Locking Variability")
-    ax_crp.grid(axis="x", alpha=0.25)
-    for idx, val in enumerate(dp_vals):
-        ax_crp.text(val + 0.6, idx, f"{val:.1f}°", va="center", fontsize=8.5)
-
-    # Right: PCA cumulative VAF curves.
-    palette = {
-        "Sagittal 6-DoF": "#1F77B4",
-        "Sagittal + HipRoll 8-DoF": "#2CA02C",
-        "All Lower 12-DoF": "#D95F02",
-    }
-    for label, vaf in pca_vaf.items():
-        ks = np.arange(1, len(vaf) + 1)
-        ax_pca.plot(ks, vaf * 100.0, marker="o", linewidth=1.8, markersize=4.5, label=label, color=palette.get(label))
-    ax_pca.axhline(90.0, color="#666666", linestyle=":", linewidth=1.1)
-    ax_pca.axhline(95.0, color="#D62728", linestyle="--", linewidth=1.1)
-    ax_pca.set_xticks(np.arange(1, 13))
-    ax_pca.set_ylim(30, 102)
-    ax_pca.set_xlabel("Number of Principal Components r")
-    ax_pca.set_ylabel("Cumulative VAF (%)")
-    ax_pca.set_title("Low-Dimensional Manifold Verification (PCA)")
-    ax_pca.grid(alpha=0.25)
-    ax_pca.legend(frameon=False, loc="lower right")
-
-    fig.tight_layout()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
-    plt.close(fig)
-
-
-def plot_cross_method_and_aux(
-    cross_method_scores: dict[str, dict[str, float]] | None,
-    aux_summary: list[dict[str, Any]],
-    output_path: Path,
-) -> None:
-    """Plot Fig 4: Cross-method periodicity robustness (left) and pelvis aux channel metrics (right)."""
-    _apply_style()
-    n_panels = 2 if cross_method_scores else 1
-    fig, axes = plt.subplots(1, n_panels, figsize=(6.6 * n_panels, 4.4))
-    if n_panels == 1:
-        axes = [axes]
-
-    panel_idx = 0
-    if cross_method_scores:
-        ax = axes[panel_idx]
-        panel_idx += 1
-        methods = list(cross_method_scores.keys())
-        joints = list(LEG_JOINTS)
-        x = np.arange(len(joints))
-        width = 0.25
-        for m_idx, method in enumerate(methods):
-            vals = [cross_method_scores[method][j] for j in joints]
-            ax.bar(
-                x + (m_idx - (len(methods) - 1) / 2.0) * width,
-                vals,
-                width=width,
-                label=method.upper(),
-                color=METHOD_COLORS.get(method, "#888888"),
-                alpha=0.9,
-            )
-        ax.axhline(0.88, color="#D62728", linestyle=":", linewidth=1.2)
-        ax.set_xticks(x)
-        ax.set_xticklabels([JOINT_LABELS[j] for j in joints], rotation=20, ha="right")
-        ax.set_ylim(0.0, 1.08)
-        ax.set_ylabel("Composite Periodicity Score")
-        ax.set_title("Sensitivity Across Retargeting Methods")
-        ax.grid(axis="y", alpha=0.25)
-        ax.legend(frameon=False, loc="lower left")
-
-    ax_aux = axes[panel_idx]
-    aux_metrics = [
-        ("her_phase", "HER (Phase)"),
-        ("orbital_coherence", "Orbital Coherence"),
-        ("cmc_within", "Within CMC"),
-        ("cmc_between_rm", "Between CMC (rm)"),
-    ]
-    x = np.arange(len(AUX_CHANNELS))
-    width = 0.19
-    aux_colors = ("#4C72B0", "#55A868", "#C44E52", "#8172B2")
-    for m_idx, (col, label) in enumerate(aux_metrics):
-        vals = [row[col] for row in aux_summary]
-        ax_aux.bar(
-            x + (m_idx - 1.5) * width,
-            vals,
-            width=width,
-            label=label,
-            color=aux_colors[m_idx],
-            alpha=0.9,
-        )
-    ax_aux.set_xticks(x)
-    ax_aux.set_xticklabels(["Pelvis Z (detrended)", "Pelvis Roll", "Pelvis Pitch"])
-    ax_aux.set_ylim(0.0, 1.08)
-    ax_aux.set_ylabel("Score")
-    ax_aux.set_title("Auxiliary Floating-Base Periodicity (Reference Only)")
-    ax_aux.grid(axis="y", alpha=0.25)
-    ax_aux.legend(frameon=False, loc="lower left")
-
-    fig.tight_layout()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
-    plt.close(fig)
-
-
-def plot_cross_subject_and_condition(
-    per_trial_rows: list[dict[str, Any]],
-    mean_q_by_key: dict[tuple[str, int, int], FloatArray],
-    output_path: Path,
-) -> None:
-    """Plot Fig 5: 12-subject waveform overlay (top), per-subject heatmap (bottom-left), and 12-condition heatmap (bottom-right)."""
-    _apply_style()
-    fig = plt.figure(figsize=(16.2, 9.6))
-    outer = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.35], hspace=0.34)
-    top_gs = outer[0].subgridspec(1, 6, wspace=0.28)
-    bot_gs = outer[1].subgridspec(1, 2, width_ratios=[1.0, 1.1], wspace=0.36)
-
-    # Panel A: 12-subject overlay at Walk 4 km/h 0% (left leg 6 joints, offset-removed for shape clarity).
-    walk4_curves = np.stack(
-        [v for (_, sp, gr), v in sorted(mean_q_by_key.items()) if sp == 4 and gr == 0],
-        axis=0,
+    Args:
+        joint_overall: One score record per joint.
+        output_stem: Destination path without the format suffix.
+    """
+    rows = _ranked(joint_overall)
+    joints = [_joint(r["joint"]) for r in rows]
+    data = np.array([[r[k] for k in (*_PILLARS, "composite_score")] for r in rows], float)
+    fig, ax = plt.subplots(figsize=(7.4, 3.2), constrained_layout=True)
+    im = _heatmap(
+        ax,
+        data,
+        list(map(_label, joints)),
+        ["HER phase", "Orbital\ncoherence", "BAS", "CMC\nbetween (rm)", "Composite"],
+        annotate=True,
+        bold_last_col=True,
     )
-    cmc_rm = compute_cmc(walk4_curves, remove_offset=True)
-    phase_pct = np.linspace(0.0, 100.0, walk4_curves.shape[1], endpoint=False)
+    ax.get_xticklabels()[-1].set_fontweight("bold")
+    periodic = {_joint(j) for j in D_PER_JOINTS}
+    split = sum(j in periodic for j in joints)
+    if 0 < split < len(joints):
+        ax.axhline(split - 0.5, color=_RED, ls="--", lw=1.9)
+        for y, group in ((split / 2 - 0.5, "per"), ((split + len(rows)) / 2 - 0.5, "bal")):
+            ax.text(1.015, y, rf"$D_{{\mathrm{{{group}}}}}$", transform=ax.get_yaxis_transform(),
+                    color=_RED, va="center", fontsize=9.5)
+    fig.colorbar(im, ax=ax, pad=0.09, ticks=np.arange(0.5, 1.01, 0.1))
+    _save_figure(fig, output_stem)
 
-    for j_idx, joint in enumerate(LEG_JOINTS):
-        ax = fig.add_subplot(top_gs[0, j_idx])
-        curves_deg = np.degrees(walk4_curves[:, :, j_idx])
-        curves_deg = curves_deg - np.mean(curves_deg, axis=1, keepdims=True)
-        mean_deg = np.mean(curves_deg, axis=0)
-        std_deg = np.std(curves_deg, axis=0)
 
-        is_per = joint in ("hip_pitch", "knee", "hip_roll", "ankle_pitch")
-        color = "#1F77B4" if is_per else "#D95F02"
-        for s_idx in range(len(curves_deg)):
-            ax.plot(phase_pct, curves_deg[s_idx], color=color, alpha=0.28, linewidth=0.9)
-        ax.fill_between(phase_pct, mean_deg - std_deg, mean_deg + std_deg, color=color, alpha=0.16)
-        ax.plot(phase_pct, mean_deg, color="#111111", linewidth=1.8)
-        ax.set_title(f"{JOINT_LABELS[joint]}\nCMC(rm)={cmc_rm[j_idx]:.3f}")
-        ax.set_xlim(0, 100)
-        ax.set_xlabel("Gait Cycle (%)")
-        ax.grid(alpha=0.25)
-        if j_idx == 0:
-            ax.set_ylabel("Centered Angle (deg)")
+@mpl.rc_context(_STYLE)
+def plot_phase_portraits(rep_cycles: TrialCycles, output_stem: Path) -> None:
+    """Show standardized left-leg orbits and their explained variance.
 
-    # Panel B: Per-subject periodicity heatmap (S01-S12 x 6 joints).
-    ax_subj = fig.add_subplot(bot_gs[0, 0])
-    subjects = sorted({r["subject"] for r in per_trial_rows})
-    ordered_joints = ["hip_pitch", "knee", "hip_roll", "ankle_pitch", "ankle_roll", "hip_yaw"]
-    subj_mat = np.zeros((len(subjects), len(ordered_joints)), dtype=float)
-    for s_idx, subj in enumerate(subjects):
-        s_rows = [r for r in per_trial_rows if r["subject"] == subj]
-        for j_idx, jname in enumerate(ordered_joints):
-            score = np.mean(
-                [
-                    0.25
-                    * (
-                        r[f"{jname}_her_phase"]
-                        + r[f"{jname}_oc"]
-                        + max(r[f"{jname}_bas"], 0.0)
-                        + r[f"{jname}_cmc_within_rm"]
-                    )
-                    for r in s_rows
-                ]
+    Args:
+        rep_cycles: Representative trial with phase-aligned cycles.
+        output_stem: Destination path without the format suffix.
+    """
+    fig, axes = plt.subplots(2, 3, figsize=(8, 5.2), constrained_layout=True)
+    for ax, joint in zip(axes.flat, _JOINTS):
+        orbit = np.stack([_cycles(rep_cycles, joint, f) for f in ("q", "dq")])
+        orbit -= orbit.mean(axis=(1, 2), keepdims=True)
+        orbit /= np.maximum(orbit.std(axis=(1, 2), keepdims=True), 1e-12)
+        mean = orbit.mean(axis=1)
+        oc = 1 - np.sum((orbit - mean[:, None]) ** 2) / max(np.sum(orbit**2), 1e-12)
+        closed_orbit = np.concatenate((orbit[:, :30], orbit[:, :30, :1]), axis=2)
+        closed_mean = np.concatenate((mean, mean[:, :1]), axis=1)
+        t_coarse = np.linspace(0.0, 1.0, closed_mean.shape[1])
+        t_smooth = np.linspace(0.0, 1.0, 400)
+        smooth_mean = CubicSpline(t_coarse, closed_mean, axis=1, bc_type="periodic")(t_smooth)
+        ax.plot(*closed_orbit.transpose(0, 2, 1), color=_TIER[joint], alpha=0.20, lw=0.8)
+        ax.plot(*smooth_mean, color="#111111", lw=1.8, solid_joinstyle="round")
+        ax.set(aspect="equal", xlim=(-3.8, 3.8), ylim=(-3.8, 3.8),
+               xticks=[-3, 0, 3], yticks=[-3, 0, 3])
+        ax.set_title(f"{_label(joint)}  OC={oc:.3f}")
+        ax.grid(True)
+    fig.supxlabel(r"Normalized $q$", fontsize=10.5)
+    fig.supylabel(r"Normalized $\dot{q}$", fontsize=10.5)
+    _save_figure(fig, output_stem)
+
+
+@mpl.rc_context(_STYLE)
+def plot_harmonic_spectrum(rep_cycles: TrialCycles, joint_overall: list[dict[str, Any]],
+                           output_stem: Path) -> None:
+    """Partition non-DC angle energy by harmonic order.
+
+    Args:
+        rep_cycles: Phase-aligned cycles used for the spectrum.
+        joint_overall: Overall scores defining the joint order.
+        output_stem: Destination path without the format suffix.
+    """
+    joints = [_joint(r["joint"]) for r in _ranked(joint_overall)]
+    shares, k95 = [], []
+    for joint in joints:
+        q = _center(_cycles(rep_cycles, joint))
+        power = np.abs(np.fft.rfft(q, axis=1)[:, 1:]) ** 2
+        if q.shape[1] % 2 == 0:
+            power[:, -1] *= 0.5
+        total = power.sum(axis=1, keepdims=True)
+        valid = total[:, 0] > 0
+        frac = power[valid] / total[valid]
+        if not len(frac):
+            raise ValueError(f"No harmonic energy for {joint}")
+        p = frac.mean(axis=0) * 100
+        shares.append([*p[:3], p[3:].sum()])
+        k95.append((1 + np.argmax(frac.cumsum(axis=1) >= 0.95, axis=1)).mean())
+    fig, ax = plt.subplots(figsize=(4.8, 3.4), constrained_layout=True)
+    y = np.arange(len(joints))
+    left = np.zeros(len(y))
+    for width, color, label in zip(np.array(shares).T, (_BLUE, "#56B4E9", _GREEN, "#CCCCCC"),
+                                   ("k=1", "k=2", "k=3", "k≥4")):
+        ax.barh(y, width, left=left, height=0.65, color=color, label=label)
+        left += width
+    ax.text(1.03, -0.58, r"$K_{95}$", transform=ax.get_yaxis_transform(), va="center",
+            ha="left", fontsize=10.0, fontweight="bold")
+    for i, k in enumerate(k95):
+        ax.text(1.03, i, f"{k:.1f}", transform=ax.get_yaxis_transform(), va="center",
+                ha="left", fontsize=9.5)
+    ax.set_yticks(y, list(map(_label, joints)))
+    ax.set(xlim=(0, 100), xlabel="Harmonic energy (%)")
+    ax.invert_yaxis()
+    ax.legend(ncol=4, loc="lower center", bbox_to_anchor=(0.5, 1), handlelength=1, columnspacing=0.8)
+    _save_figure(fig, output_stem)
+
+
+@mpl.rc_context(_STYLE)
+def plot_cyclogram_speeds(speed_mean_curves: dict[int, FloatArray], output_stem: Path) -> None:
+    """Trace left hip–knee coordination from right heel strike.
+
+    Args:
+        speed_mean_curves: Level-ground mean angles in radians keyed by km/h.
+        output_stem: Destination path without the format suffix.
+    """
+    fig, ax = plt.subplots(figsize=(4.8, 4.4), constrained_layout=True)
+    colors = ("#264B88", _BLUE, _GREEN, "#E69F00", _ORANGE, "#A52B32")
+    for i, speed in enumerate(range(3, 9)):
+        if speed not in speed_mean_curves:
+            continue
+        xy = np.rad2deg([_channel(speed_mean_curves[speed], j) for j in _JOINTS[:2]])
+        xy = np.column_stack((xy, xy[:, 0]))
+        ax.plot(*xy, color=colors[i], ls="-" if speed <= 5 else "--", lw=2.4,
+                label=f"{'Walk' if speed <= 5 else 'Run'} {speed}")
+        ax.scatter(*xy[:, 0], marker="o", s=95, color=colors[i], edgecolors="white", lw=1.0, zorder=5)
+        n = xy.shape[1] - 1
+        t = int(n * (0.12 + 0.14 * i))
+        ax.annotate("", xy=xy[:, t + 1], xytext=xy[:, t],
+                    arrowprops={"arrowstyle": "-|>", "color": colors[i], "lw": 1.8,
+                                "mutation_scale": 13, "shrinkA": 0, "shrinkB": 0})
+    ax.set(xlabel="Left hip pitch (°)", ylabel="Left knee pitch (°)")
+    ax.grid(True)
+    ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1), title="Speed (km/h)   ● RHS")
+    _save_figure(fig, output_stem)
+
+
+def _pairs(summary: dict[str, float]) -> list[tuple[str, float]]:
+    result: list[tuple[str, float]] = []
+    for pair_name, _, _ in CRP_JOINT_PAIRS:
+        if pair_name in summary:
+            pretty = " – ".join(_label(part) for part in pair_name.split("-"))
+            result.append((pretty, float(summary[pair_name])))
+    return result
+
+
+@mpl.rc_context(_STYLE)
+def plot_crp_and_pca(crp_summary: dict[str, float], pca_vaf: dict[str, FloatArray],
+                     output_stem: Path) -> None:
+    """Compare deviation phase and cumulative variance accounted for.
+
+    Args:
+        crp_summary: Pairwise deviation phase in degrees.
+        pca_vaf: Cumulative variance fractions or percentages by joint set.
+        output_stem: Destination path without the format suffix.
+    """
+    pairs = _pairs(crp_summary)
+    fig, (ax, pc) = plt.subplots(1, 2, figsize=(8.2, 3.4), constrained_layout=True)
+    _panel(ax, "a")
+    _panel(pc, "b")
+    for i, (name, value) in enumerate(pairs):
+        color = _ORANGE if "hip yaw" in name.lower() else _BLUE
+        ax.hlines(i, 0, value, color=color, lw=2.6)
+        ax.scatter(value, i, s=70, color=color, zorder=3)
+        ax.annotate(f"{value:.1f}°", (value, i), (8, 0), textcoords="offset points",
+                    va="center", fontsize=9.5)
+    ax.set_yticks(range(len(pairs)), [name for name, _ in pairs])
+    ax.set(xlim=(0, max(1, max(v for _, v in pairs)) * 1.48), xlabel="Deviation phase (°)")
+    ax.margins(y=0.14)
+    ax.invert_yaxis()
+    ax.grid(axis="x")
+    for level, style in ((90, ":"), (95, "--")):
+        pc.axhline(level, color="#777777", ls=style, lw=1.8, zorder=0)
+        pc.text(1.01, level, f"{level}%", transform=pc.get_yaxis_transform(),
+                va="center", ha="left", fontsize=9.0, color="#555555")
+    labels = ("Sagittal 6-DoF", "Sagittal + HipRoll 8-DoF", "All Lower 12-DoF")
+    def dimension(item: tuple[str, FloatArray]) -> int:
+        name, values = item
+        return next((n for n in (6, 8, 12) if str(n) in name), len(values))
+
+    for (_, vaf), label, color in zip(sorted(pca_vaf.items(), key=dimension), labels, _COLORS):
+        y = np.asarray(vaf, float)
+        if np.any(np.diff(y) < -1e-10):
+            y = y.cumsum()
+        if y.max() <= 1.00001:
+            y = y * 100
+        pc.plot(np.arange(1, len(y) + 1), y, "o-", ms=5.5, lw=2.4, color=color, label=label)
+    pc.set(xlabel="Principal components", ylabel="Cumulative VAF (%)", ylim=(0, 103))
+    pc.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=6))
+    pc.legend(loc="lower right")
+    _save_figure(fig, output_stem)
+
+
+@mpl.rc_context(_STYLE)
+def plot_cross_subject_waveforms(mean_q_by_key: dict[tuple[str, int, int], FloatArray],
+                                 output_stem: Path) -> None:
+    """Compare centered subject means during level walking at 4 km/h.
+
+    Args:
+        mean_q_by_key: Mean radians by subject, speed and grade.
+        output_stem: Destination path without the format suffix.
+    """
+    walk = [q for (_, speed, grade), q in mean_q_by_key.items() if (speed, grade) == (4, 0)]
+    if not walk:
+        raise ValueError("Missing level walking at 4 km/h")
+    fig, axes = plt.subplots(2, 3, figsize=(8.2, 5), sharex=True, constrained_layout=True)
+    for ax, joint in zip(axes.flat, _JOINTS):
+        q = np.stack([_channel(a, joint) for a in walk])
+        degrees = np.rad2deg(_center(q))
+        mean, sd = degrees.mean(axis=0), degrees.std(axis=0, ddof=int(len(q) > 1))
+        x = np.linspace(0, 100, len(mean))
+        ax.fill_between(x, mean - sd, mean + sd, color=_TIER[joint], alpha=0.16, lw=0)
+        ax.plot(x, degrees.T, color=_TIER[joint], alpha=0.30, lw=1.1)
+        ax.plot(x, mean, color="#111111", lw=2.4)
+        ax.set_title(f"{_label(joint)}  CMC(rm)={_cmc_1d(q):.3f}")
+        ax.set(xlim=(0, 100), xticks=[0, 25, 50, 75, 100])
+        ax.grid(True)
+    fig.supxlabel("Gait cycle (%)", fontsize=10.5)
+    fig.supylabel("Centered angle (°)", fontsize=10.5)
+    _save_figure(fig, output_stem)
+
+
+def _robustness(rows: list[dict[str, Any]], means: dict[tuple[str, int, int], FloatArray]):
+    subjects = sorted({str(r["subject"]) for r in rows})
+    conditions = sorted({(int(r["speed_kph"]), int(r["grade"])) for r in rows})
+    curves: dict[tuple[int, int], list[FloatArray]] = defaultdict(list)
+    for (_, speed, grade), q in means.items():
+        curves[(speed, grade)].append(q)
+
+    sub = np.full((len(subjects), len(_JOINTS)), np.nan)
+    for i, subj in enumerate(subjects):
+        s_rows = [r for r in rows if r["subject"] == subj]
+        for j, jname in enumerate(_JOINTS):
+            sub[i, j] = float(
+                np.mean(
+                    [
+                        0.25
+                        * (
+                            r[f"{jname}_her_phase"]
+                            + r[f"{jname}_oc"]
+                            + max(r[f"{jname}_bas"], 0.0)
+                            + r[f"{jname}_cmc_within_rm"]
+                        )
+                        for r in s_rows
+                    ]
+                )
             )
-            subj_mat[s_idx, j_idx] = float(score)
 
-    im_s = ax_subj.imshow(subj_mat, cmap="YlGnBu", vmin=0.55, vmax=1.0, aspect="auto")
-    ax_subj.set_xticks(np.arange(len(ordered_joints)))
-    ax_subj.set_xticklabels([JOINT_LABELS[j] for j in ordered_joints], rotation=22, ha="right")
-    ax_subj.set_yticks(np.arange(len(subjects)))
-    ax_subj.set_yticklabels(subjects)
-    ax_subj.axvline(3.5, color="#D62728", linestyle="--", linewidth=1.8)
-    ax_subj.set_title("Per-Subject Periodicity Consistency (S01–S12, Within-Subject Composite)")
-    for i in range(subj_mat.shape[0]):
-        for j in range(subj_mat.shape[1]):
-            v = subj_mat[i, j]
-            ax_subj.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=7.5, color="white" if v > 0.80 else "#1a1a1a")
-    fig.colorbar(im_s, ax=ax_subj, fraction=0.042, pad=0.02)
-
-    # Panel C: Per-condition heatmap (12 speed x grade conditions x 6 joints, full 4-pillar Composite).
-    ax_cond = fig.add_subplot(bot_gs[0, 1])
-    conditions = sorted({(r["speed_kph"], r["grade"]) for r in per_trial_rows})
-    cond_labels = [
-        f"Run {sp} km/h" if sp >= 6 else f"Walk {sp} km/h ({gr}%)" for sp, gr in conditions
-    ]
-    cond_mat = np.zeros((len(conditions), len(ordered_joints)), dtype=float)
-    for c_idx, (sp, gr) in enumerate(conditions):
-        c_rows = [r for r in per_trial_rows if r["speed_kph"] == sp and r["grade"] == gr]
-        c_curves = np.stack([v for (_, s, g), v in mean_q_by_key.items() if s == sp and g == gr], axis=0)
-        cb_rm = compute_cmc(c_curves, remove_offset=True)
-        for j_idx, jname in enumerate(ordered_joints):
+    cond = np.full((len(conditions), len(_JOINTS)), np.nan)
+    for i, (sp, gr) in enumerate(conditions):
+        c_rows = [r for r in rows if int(r["speed_kph"]) == sp and int(r["grade"]) == gr]
+        c_stack = np.stack(curves[(sp, gr)], axis=0)
+        cb_rm = compute_cmc(c_stack, remove_offset=True)
+        for j, jname in enumerate(_JOINTS):
             raw_j = LEG_JOINTS.index(jname)
             her = float(np.mean([r[f"{jname}_her_phase"] for r in c_rows]))
             oc = float(np.mean([r[f"{jname}_oc"] for r in c_rows]))
             bas = float(np.mean([max(r[f"{jname}_bas"], 0.0) for r in c_rows]))
             cmc_b = 0.5 * float(cb_rm[raw_j] + cb_rm[raw_j + 6])
-            cond_mat[c_idx, j_idx] = 0.25 * (her + oc + bas + cmc_b)
+            cond[i, j] = 0.25 * (her + oc + bas + cmc_b)
+    return subjects, conditions, sub, cond
 
-    im_c = ax_cond.imshow(cond_mat, cmap="YlGnBu", vmin=0.55, vmax=1.0, aspect="auto")
-    ax_cond.set_xticks(np.arange(len(ordered_joints)))
-    ax_cond.set_xticklabels([JOINT_LABELS[j] for j in ordered_joints], rotation=22, ha="right")
-    ax_cond.set_yticks(np.arange(len(conditions)))
-    ax_cond.set_yticklabels(cond_labels)
-    ax_cond.axvline(3.5, color="#D62728", linestyle="--", linewidth=1.8)
-    ax_cond.axhline(8.5, color="#FFFFFF", linestyle=":", linewidth=1.4)
-    ax_cond.set_title("Per-Condition Periodicity Consistency (12 Speed × Grade Regimes, Full Composite)")
-    for i in range(cond_mat.shape[0]):
-        for j in range(cond_mat.shape[1]):
-            v = cond_mat[i, j]
-            ax_cond.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=7.5, color="white" if v > 0.80 else "#1a1a1a")
-    fig.colorbar(im_c, ax=ax_cond, fraction=0.042, pad=0.02)
 
-    fig.suptitle(
-        "Cross-Subject (S01–S12) & Cross-Condition (12 Regimes) Validation of 8-DoF D_per vs 4-DoF D_bal",
-        y=0.985,
-        fontsize=12.0,
+@mpl.rc_context(_STYLE)
+def plot_robustness_heatmaps(
+    per_trial_rows: list[dict[str, Any]],
+    mean_q_by_key: dict[tuple[str, int, int], FloatArray],
+    output_stem: Path,
+) -> None:
+    """Show per-subject (S01-S12) and per-condition (12 regimes) composite score heatmaps."""
+    subjects, conditions, sub, cond = _robustness(per_trial_rows, mean_q_by_key)
+    fig, (a, b, cax) = plt.subplots(
+        1,
+        3,
+        figsize=(11.2, 5.2),
+        constrained_layout=True,
+        gridspec_kw={"width_ratios": [1, 1.05, 0.045]},
     )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
-    plt.close(fig)
+    cols = [_label(j).replace(" ", "\n") for j in _JOINTS]
+    labels = [f"{'Walk' if s < 6 else 'Run'} {s} · {g}%" for s, g in conditions]
+    _heatmap(a, sub, subjects, cols, annotate=False, vmin=0.5)
+    im = _heatmap(b, cond, labels, cols, annotate=False, vmin=0.5)
+    for ax, letter, title in ((a, "a", "Per subject (within-subject)"), (b, "b", "Per condition (km/h · grade)")):
+        _panel(ax, letter)
+        ax.set_title(title, pad=8)
+        ax.axvline(3.5, color=_RED, ls="--", lw=2.0)
+    walk = sum(s < 6 for s, _ in conditions)
+    if 0 < walk < len(conditions):
+        b.axhline(walk - 0.5, color="white", lw=1.6, alpha=0.9)
+    fig.colorbar(im, cax=cax, label="Composite score")
+    _save_figure(fig, output_stem)
+
+
+@mpl.rc_context(_STYLE)
+def plot_method_and_aux(cross_method_scores: dict[str, dict[str, float]] | None,
+                        aux_summary: list[dict[str, Any]], output_stem: Path) -> None:
+    """Compare processing methods and summarize pelvis periodicity.
+
+    Args:
+        cross_method_scores: Method-by-joint scores, or None for pelvis only.
+        aux_summary: One metric record per auxiliary channel.
+        output_stem: Destination path without the format suffix.
+    """
+    both = cross_method_scores is not None
+    fig, axes = plt.subplots(1, 2 if both else 1, figsize=(8.8 if both else 4.8, 3.6),
+                             squeeze=False, constrained_layout=True)
+    aux = axes[0, -1]
+    if cross_method_scores is not None:
+        ax = axes[0, 0]
+        _panel(ax, "a")
+        _panel(aux, "b")
+        ax.axhline(0.88, ls="--", color="#666666", lw=1.8, zorder=0)
+        ax.text(5.48, 0.885, "0.88", ha="right", va="bottom", fontsize=9.0, color="#555555")
+        x = np.arange(6)
+        method_labels = {"processed": "Selected (M3)", "m1": "M1 (IK)", "m2": "M2 (QP)"}
+        for i, method in enumerate(("processed", "m1", "m2")):
+            scores = [cross_method_scores[method][j] if method in cross_method_scores
+                      else cross_method_scores[j][method] for j in _JOINTS]
+            ax.scatter(x + (i - 1) * 0.21, scores, color=_COLORS[i], marker="osD"[i],
+                       s=44, label=method_labels[method])
+        ax.set_xticks(x, [_label(j).replace(" ", "\n") for j in _JOINTS])
+        ax.set(ylabel="Composite score", xlim=(-0.55, 5.55))
+        ax.margins(y=0.14)
+        ax.legend(loc="lower center", bbox_to_anchor=(0.54, 1.12), ncol=3,
+                  handletextpad=0.2, columnspacing=0.6)
+        ax.grid(axis="y")
+    records = {r.get("channel", r.get("joint", r.get("name"))): r for r in aux_summary}
+    channels = [c for c in ("pelvis_z", "pelvis_roll", "pelvis_pitch") if c in AUX_CHANNELS]
+    x = np.arange(len(channels))
+    keys = ("her_phase", "orbital_coherence", "cmc_within", "cmc_between_rm")
+    labels = ("HER phase", "Orbital coherence", "CMC within", "CMC between (rm)")
+    for i, (key, label, color) in enumerate(zip(keys, labels, (*_COLORS, "#785490"))):
+        aux.scatter(x + (i - 1.5) * 0.16, [records[c][key] for c in channels],
+                    color=color, marker="osD^"[i], s=46, label=label)
+    aux.set_xticks(x, list(map(_label, channels)))
+    aux.set(ylabel="Score", xlim=(-0.5, len(channels) - 0.5))
+    aux.margins(y=0.14)
+    aux.grid(axis="y")
+    aux.legend(loc="lower center", bbox_to_anchor=(0.5, 1.12 if both else 1), ncol=2,
+               handletextpad=0.15, columnspacing=0.5)
+    _save_figure(fig, output_stem)
+
+
+def _smooth_closed_2d(xy: FloatArray, n_out: int = 400) -> FloatArray:
+    """Periodic cubic-spline upsampling of a (2, M) closed 2D loop for crisp plotting."""
+    closed = np.concatenate((xy, xy[:, :1]), axis=1)
+    t_coarse = np.linspace(0.0, 1.0, closed.shape[1])
+    t_fine = np.linspace(0.0, 1.0, n_out)
+    return CubicSpline(t_coarse, closed, axis=1, bc_type="periodic")(t_fine)
+
+
+@mpl.rc_context(_STYLE)
+def plot_dc_hip_knee_cyclogram(
+    raw_hip_knee_by_subj: dict[str, FloatArray],
+    mean_q_by_key: dict[tuple[str, int, int], FloatArray],
+    output_stem: Path,
+) -> None:
+    """Compare raw human vs retargeted G1 multi-subject Hip-Knee cyclograms with DC preserved."""
+    subjects = sorted(raw_hip_knee_by_subj)
+    raw_loops = np.stack([raw_hip_knee_by_subj[s] for s in subjects], axis=0)  # (S, M, 2) deg
+    g1_loops = np.stack(
+        [
+            np.rad2deg(
+                np.column_stack(
+                    (
+                        _channel(mean_q_by_key[(s, 4, 0)], "hip_pitch"),
+                        _channel(mean_q_by_key[(s, 4, 0)], "knee"),
+                    )
+                )
+            )
+            for s in subjects
+            if (s, 4, 0) in mean_q_by_key
+        ],
+        axis=0,
+    )
+
+    fig, (ax_raw, ax_g1) = plt.subplots(
+        1, 2, figsize=(9.2, 4.4), sharex=True, sharey=True, constrained_layout=True
+    )
+    panels = (
+        (ax_raw, "a", "Raw human (12 subjects, with DC)", raw_loops, _BLUE),
+        (ax_g1, "b", "Retargeted G1 (12 subjects, with DC)", g1_loops, _GREEN),
+    )
+    for ax, letter, title, loops, color in panels:
+        _panel(ax, letter)
+        ax.set_title(title, pad=8)
+        mean_loop = loops.mean(axis=0)
+        sd_2d = float(np.mean(np.sqrt(np.mean(np.sum((loops - mean_loop[None]) ** 2, axis=2), axis=0))))
+        cmc_std = compute_cmc(loops, remove_offset=False)
+        dc_sd = np.std(loops.mean(axis=1), axis=0, ddof=1)
+        for loop in loops:
+            closed = np.vstack((loop, loop[:1]))
+            ax.plot(closed[:, 0], closed[:, 1], color=color, alpha=0.35, lw=1.1)
+        smooth_mean = _smooth_closed_2d(mean_loop.T)
+        ax.plot(smooth_mean[0], smooth_mean[1], color="#111111", lw=2.0, solid_joinstyle="round")
+        ax.scatter(
+            mean_loop[0, 0],
+            mean_loop[0, 1],
+            marker="o",
+            s=85,
+            color="#111111",
+            edgecolors="white",
+            lw=1.0,
+            zorder=5,
+            label="Mean ● RHS",
+        )
+        ax.text(
+            0.04,
+            0.97,
+            f"Mean 2D SD = {sd_2d:.1f}°  (DC SD: Hip {dc_sd[0]:.1f}°, Knee {dc_sd[1]:.1f}°)\n"
+            f"CMC(std): Hip {cmc_std[0]:.3f}, Knee {cmc_std[1]:.3f}",
+            transform=ax.transAxes,
+            va="top",
+            ha="left",
+            fontsize=8.8,
+            bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none", "pad": 2.5},
+        )
+        ax.set_xlabel("Left hip pitch (°)")
+        ax.grid(True)
+    y_lo, y_hi = ax_raw.get_ylim()
+    ax_raw.set_ylim(y_lo, y_hi + 0.16 * (y_hi - y_lo))
+    ax_raw.set_ylabel("Left knee pitch (°)")
+    _save_figure(fig, output_stem)
+
+
+@mpl.rc_context(_STYLE)
+def plot_dc_multi_subject_phase_portraits(
+    mean_q_by_key: dict[tuple[str, int, int], FloatArray],
+    mean_dq_by_key: dict[tuple[str, int, int], FloatArray],
+    output_stem: Path,
+) -> None:
+    """Plot retargeted G1 multi-subject (q, dq) phase portraits with DC preserved, 1 subplot per joint."""
+    keys = sorted(k for k in mean_q_by_key if k[1] == 4 and k[2] == 0 and k in mean_dq_by_key)
+    if not keys:
+        raise ValueError("Missing level walking at 4 km/h for DC phase portraits")
+
+    fig, axes = plt.subplots(2, 3, figsize=(9.4, 5.8), constrained_layout=True)
+    for ax, joint in zip(axes.flat, _JOINTS):
+        q_deg = np.stack([np.rad2deg(_channel(mean_q_by_key[k], joint)) for k in keys], axis=0)
+        dq_deg = np.stack([np.rad2deg(_channel(mean_dq_by_key[k], joint)) for k in keys], axis=0)
+        cmc_std = float(compute_cmc(q_deg[:, :, None], remove_offset=False)[0])
+        dc_sd = float(np.std(q_deg.mean(axis=1), ddof=1))
+
+        for s_idx in range(len(keys)):
+            closed_q = np.append(q_deg[s_idx], q_deg[s_idx, 0])
+            closed_dq = np.append(dq_deg[s_idx], dq_deg[s_idx, 0])
+            ax.plot(closed_q, closed_dq, color=_TIER[joint], alpha=0.38, lw=1.0)
+
+        mean_q = q_deg.mean(axis=0)
+        mean_dq = dq_deg.mean(axis=0)
+        smooth_mean = _smooth_closed_2d(np.vstack((mean_q, mean_dq)))
+        ax.plot(smooth_mean[0], smooth_mean[1], color="#111111", lw=1.8, solid_joinstyle="round")
+        ax.scatter(
+            mean_q[0],
+            mean_dq[0],
+            marker="o",
+            s=55,
+            color="#111111",
+            edgecolors="white",
+            lw=0.8,
+            zorder=5,
+        )
+        ax.set_title(f"{_label(joint)}\nCMC(std)={cmc_std:.3f}, DC SD={dc_sd:.1f}°", fontsize=10.0)
+        ax.margins(x=0.10, y=0.12)
+        ax.grid(True)
+
+    fig.supxlabel("Angle with DC (°)", fontsize=10.5)
+    fig.supylabel("Angular velocity (°/s)", fontsize=10.5)
+    _save_figure(fig, output_stem)

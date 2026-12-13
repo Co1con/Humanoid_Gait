@@ -1,8 +1,10 @@
 """Quantitative periodicity, coordination, and low-dimensional manifold analysis for G1 gait."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,15 +13,14 @@ from scipy.io import loadmat
 from scipy.signal import butter, hilbert, sosfiltfilt, welch
 from scipy.spatial.transform import Rotation
 
-from src.preprocess.common import G1_LOWER_JOINTS, LEG_JOINTS
+from src.config import D_PER_INDICES, G1_LOWER_JOINTS, LEG_JOINTS
 from src.preprocess.loader import FloatArray, get_steady_state_slice
 
 # Mirror sign convention verified from Unitree G1 g1.xml joint axes:
 # pitch/knee share +Y axis (+1); hip_roll/ankle_roll (+X) and hip_yaw (+Z) invert between left/right (-1).
 MIRROR_SIGNS = np.array([1.0, -1.0, -1.0, 1.0, 1.0, -1.0], dtype=float)
 AUX_CHANNELS = ("pelvis_z", "pelvis_roll", "pelvis_pitch")
-SAGITTAL_INDICES = (0, 3, 4, 6, 9, 10)
-SAGITTAL_PLUS_HIP_ROLL_INDICES = (0, 1, 3, 4, 6, 7, 9, 10)
+SAGITTAL_PLUS_HIP_ROLL_INDICES = D_PER_INDICES
 CRP_JOINT_PAIRS = (
     ("hip_pitch-knee", (0, 3), (6, 9)),
     ("knee-ankle_pitch", (3, 4), (9, 10)),
@@ -380,3 +381,162 @@ def compute_pca_vaf(curves: FloatArray) -> FloatArray:
 def joint_display_names() -> list[str]:
     """Return short joint names without the '_joint' suffix."""
     return [name.removesuffix("_joint") for name in G1_LOWER_JOINTS]
+
+
+def load_raw_hip_knee_cycle_mean(
+    mat_path: str | Path,
+    n_points: int = RESAMPLE_POINTS,
+) -> FloatArray:
+    """Return mean raw human left hip/knee sagittal cycle (n_points, 2) in deg with DC preserved.
+
+    LHip pitch is negated to align sign convention with Unitree G1 (+Y axis: flexion negative).
+    """
+    record = loadmat(
+        mat_path,
+        squeeze_me=True,
+        struct_as_record=False,
+        variable_names=["Joint", "GaitEvent", "FP"],
+    )
+    n_frames = np.asarray(record["FP"].RGRF, dtype=float).reshape(3, -1).shape[1]
+    events = record["GaitEvent"]
+    crop = get_steady_state_slice(events.RHS, n_frames)
+
+    lhip = -np.asarray(record["Joint"].LHip.Angle, dtype=float)[crop, 1]
+    lknee = np.asarray(record["Joint"].LKnee.Angle, dtype=float)[crop, 1]
+    signals = np.column_stack((lhip, lknee))
+
+    frames = np.atleast_2d(events.RHS)[:, 1]
+    rhs = np.rint(frames[np.isfinite(frames)]).astype(np.int64) - 1
+    rhs = np.unique(rhs[(rhs >= crop.start) & (rhs < crop.stop)]) - crop.start
+    rhs = rhs[rhs < len(signals)]
+
+    cycles: list[FloatArray] = []
+    for start, end in pairwise(rhs):
+        if end - start < 10:
+            continue
+        t_seg = np.linspace(0.0, 1.0, end - start + 1)
+        t_query = np.linspace(0.0, 1.0, n_points, endpoint=False)
+        cycles.append(_resample_cycle(t_seg, signals[start : end + 1], t_query))
+    return np.mean(np.stack(cycles, axis=0), axis=0)
+
+
+def compute_phase_space_embedding_health(
+    mean_q_by_key: dict[tuple[str, int, int], FloatArray],
+    mean_dq_by_key: dict[tuple[str, int, int], FloatArray],
+    indices: tuple[int, ...] = D_PER_INDICES,
+    min_phase_sep: float = 0.15,
+) -> list[dict[str, Any]]:
+    """Measures mean orbit separation and subject spread by speed and grade."""
+    groups = defaultdict(list)
+    for key in sorted(mean_q_by_key):
+        groups[key[1:]].append(key)
+
+    rows = []
+    width = len(indices)
+    channels = indices if 4 in indices else (*indices, 4)
+    ankle = channels.index(4)
+    for (sp, gr), keys in sorted(groups.items()):
+        if len(keys) < 2:
+            continue
+
+        q_all = np.stack([mean_q_by_key[k][:, channels] for k in keys])
+        dq_all = np.stack([mean_dq_by_key[k][:, channels] for k in keys])
+        axes = (0, 1)
+        qn = (q_all - q_all.mean(axis=axes)) / np.maximum(q_all.std(axis=axes), EPS)
+        dqn = (dq_all - dq_all.mean(axis=axes)) / np.maximum(
+            dq_all.std(axis=axes), EPS
+        )
+
+        x_all = np.concatenate((qn[..., :width], dqn[..., :width]), axis=2)
+        x_mean = x_all.mean(axis=0)
+        ankle_mean = np.stack(
+            (qn[..., ankle].mean(axis=0), dqn[..., ankle].mean(axis=0)), axis=1
+        )
+        m = len(x_mean)
+        delta = np.abs(np.subtract.outer(np.arange(m), np.arange(m)))
+        mask = np.minimum(delta, m - delta) / m >= min_phase_sep
+        distances = np.linalg.norm(x_mean[:, None] - x_mean[None], axis=2)
+        ankle_distances = np.linalg.norm(
+            ankle_mean[:, None] - ankle_mean[None], axis=2
+        )
+        separation = float(np.min(distances[mask]))
+        # Project subject deviations onto the 15D normal space orthogonal to the mean orbit tangent.
+        tangents = np.roll(x_mean, -1, axis=0) - np.roll(x_mean, 1, axis=0)
+        tangents = tangents / np.maximum(np.linalg.norm(tangents, axis=1, keepdims=True), EPS)
+        diff = x_all - x_mean[None]
+        tangential = np.sum(diff * tangents[None], axis=2, keepdims=True) * tangents[None]
+        normal_diff = diff - tangential
+        radius = float(np.sqrt(np.mean(np.sum(normal_diff**2, axis=2))))
+        rows.append({
+            "speed_kph": sp,
+            "grade": gr,
+            "d_nonlocal_16d": separation,
+            "r_transverse_16d": radius,
+            "sep_ratio_16d": separation / max(radius, EPS),
+            "orbit_diam_16d": float(np.max(distances)),
+            "d_nonlocal_ankle2d": float(np.min(ankle_distances[mask])),
+        })
+    return rows
+
+
+def extract_raw_human_cycles(
+    mat_path: str | Path,
+    n_points: int = RESAMPLE_POINTS,
+) -> tuple[FloatArray, FloatArray]:
+    """Return raw human angles and Hilbert phases in radians, aligned to G1 (cycles, points, 12)."""
+    data = loadmat(
+        mat_path,
+        variable_names=["Joint", "GaitEvent", "FP"],
+        squeeze_me=True,
+        struct_as_record=False,
+    )
+    joint = data["Joint"]
+    events = data["GaitEvent"]
+    n_frames = np.asarray(data["FP"].RGRF, dtype=float).reshape(3, -1).shape[1]
+    steady = get_steady_state_slice(events.RHS, n_frames)
+
+    lhip = np.asarray(joint.LHip.Angle, dtype=float)[steady]
+    lknee = np.asarray(joint.LKnee.Angle, dtype=float)[steady]
+    lankle = np.asarray(joint.LAnkle.Angle, dtype=float)[steady]
+    rhip = np.asarray(joint.RHip.Angle, dtype=float)[steady]
+    rknee = np.asarray(joint.RKnee.Angle, dtype=float)[steady]
+    rankle = np.asarray(joint.RAnkle.Angle, dtype=float)[steady]
+
+    signals = np.deg2rad(
+        np.column_stack(
+            (
+                -lhip[:, 1],
+                lhip[:, 0],
+                lhip[:, 2],
+                lknee[:, 1],
+                lankle[:, 1],
+                lankle[:, 0],
+                -rhip[:, 1],
+                -rhip[:, 0],
+                -rhip[:, 2],
+                rknee[:, 1],
+                rankle[:, 1],
+                -rankle[:, 0],
+            )
+        )
+    )
+    phase = np.unwrap(compute_hilbert_phase(signals), axis=0)
+
+    raw_frames = np.atleast_2d(events.RHS)[:, 1]
+    rhs = np.rint(raw_frames[np.isfinite(raw_frames)]).astype(np.int64) - 1
+    rhs = np.unique(rhs[(rhs >= steady.start) & (rhs < steady.stop)]) - steady.start
+    rhs = rhs[rhs < len(signals)]
+
+    cycles_q: list[FloatArray] = []
+    cycles_phase: list[FloatArray] = []
+    for start, end in pairwise(rhs):
+        if end - start < 10:
+            continue
+        t_cycle = np.linspace(0.0, 1.0, end - start + 1)
+        t_query = np.linspace(0.0, 1.0, n_points, endpoint=False)
+        cycles_q.append(_resample_cycle(t_cycle, signals[start : end + 1], t_query))
+        cycles_phase.append(_resample_cycle(t_cycle, phase[start : end + 1], t_query))
+
+    q = np.stack(cycles_q, axis=0)
+    phi = np.stack(cycles_phase, axis=0)
+    return q, (phi + np.pi) % (2.0 * np.pi) - np.pi

@@ -1,7 +1,6 @@
 """P2 quantitative periodic DoF discovery and decoupling analysis on curated G1 gait data."""
 
 import argparse
-import csv
 import sys
 import time
 from collections import defaultdict
@@ -13,15 +12,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.preprocess.run_retargeting import (
-    DiscoveredTrial,
-    discover_locomotion_trials,
-)
 from src.analysis.periodicity import (
     AUX_CHANNELS,
     CRP_JOINT_PAIRS,
-    SAGITTAL_INDICES,
-    SAGITTAL_PLUS_HIP_ROLL_INDICES,
     TrialCycles,
     compute_bilateral_symmetry,
     compute_cmc,
@@ -31,41 +24,41 @@ from src.analysis.periodicity import (
     compute_inter_protocol_cmc,
     compute_orbital_coherence,
     compute_pca_vaf,
+    compute_phase_space_embedding_health,
+    extract_raw_human_cycles,
     extract_trial_cycles,
+    load_raw_hip_knee_cycle_mean,
 )
 from src.analysis.plotting import (
-    plot_coordination_and_manifold,
-    plot_cross_method_and_aux,
-    plot_cross_subject_and_condition,
-    plot_periodicity_scorecard,
-    plot_phase_portraits_and_spectra,
+    plot_cross_subject_waveforms,
+    plot_crp_and_pca,
+    plot_cyclogram_speeds,
+    plot_dc_hip_knee_cyclogram,
+    plot_dc_multi_subject_phase_portraits,
+    plot_harmonic_spectrum,
+    plot_method_and_aux,
+    plot_phase_portraits,
+    plot_robustness_heatmaps,
+    plot_scorecard_heatmap,
 )
-from src.preprocess.common import LEG_JOINTS
+from src.config import (
+    CONDITION_GROUPS,
+    D_PER_INDICES,
+    INTERIM_DATA_DIR,
+    LEG_JOINTS,
+    OUTPUTS_DIR,
+    PROCESSED_DATA_DIR,
+    RAW_DATA_DIR,
+    SAGITTAL_INDICES,
+    DiscoveredTrial,
+    condition_group,
+    discover_locomotion_trials,
+    write_dict_csv,
+)
 from src.preprocess.loader import FloatArray
 
-DEFAULT_RAW_ROOT = ROOT / "dataset" / "raw"
-DEFAULT_PROCESSED_ROOT = ROOT / "dataset" / "processed"
-DEFAULT_INTERIM_ROOT = ROOT / "dataset" / "interim"
-DEFAULT_OUTPUT_DIR = ROOT / "outputs" / "analysis"
-CORRUPTED_TRIALS = frozenset({"S03_V04_D10.csv"})
-CONDITION_GROUPS = ("Walk Flat (0%)", "Walk Incline (5-10%)", "Run (6-8 km/h)")
+DEFAULT_OUTPUT_DIR = OUTPUTS_DIR / "analysis"
 COMPOSITE_THRESHOLD = 0.88
-
-
-def _condition_group(speed_kph: int, grade: int) -> str:
-    if speed_kph >= 6:
-        return "Run (6-8 km/h)"
-    return "Walk Flat (0%)" if grade == 0 else "Walk Incline (5-10%)"
-
-
-def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    if not rows:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def _evaluate_dataset(
@@ -76,6 +69,7 @@ def _evaluate_dataset(
     list[dict[str, Any]],
     dict[tuple[str, int, int], FloatArray],
     dict[tuple[str, int, int], FloatArray],
+    dict[tuple[str, int, int], FloatArray],
     dict[str, float],
     dict[str, FloatArray],
     TrialCycles | None,
@@ -83,6 +77,7 @@ def _evaluate_dataset(
     """Run full periodicity metrics across all valid trials for one dataset source."""
     per_trial_rows: list[dict[str, Any]] = []
     mean_q_by_key: dict[tuple[str, int, int], FloatArray] = {}
+    mean_dq_by_key: dict[tuple[str, int, int], FloatArray] = {}
     mean_aux_by_key: dict[tuple[str, int, int], FloatArray] = {}
     crp_accum: dict[str, list[float]] = defaultdict(list)
     rep_cycles: TrialCycles | None = None
@@ -119,9 +114,10 @@ def _evaluate_dataset(
 
         key = (trial.subject, trial.speed_kph, trial.grade)
         mean_q_by_key[key] = mean_q
+        mean_dq_by_key[key] = np.mean(tc.cycles_dq, axis=0)
         mean_aux_by_key[key] = np.mean(tc.cycles_aux, axis=0)
 
-        group = _condition_group(trial.speed_kph, trial.grade)
+        group = condition_group(trial.speed_kph, trial.grade)
         row: dict[str, Any] = {
             "subject": trial.subject,
             "speed_kph": trial.speed_kph,
@@ -164,10 +160,10 @@ def _evaluate_dataset(
     all_mean_q = np.stack(list(mean_q_by_key.values()), axis=0)
     pca_vaf = {
         "Sagittal 6-DoF": compute_pca_vaf(all_mean_q[:, :, SAGITTAL_INDICES]),
-        "Sagittal + HipRoll 8-DoF": compute_pca_vaf(all_mean_q[:, :, SAGITTAL_PLUS_HIP_ROLL_INDICES]),
+        "Sagittal + HipRoll 8-DoF": compute_pca_vaf(all_mean_q[:, :, D_PER_INDICES]),
         "All Lower 12-DoF": compute_pca_vaf(all_mean_q),
     }
-    return per_trial_rows, mean_q_by_key, mean_aux_by_key, crp_summary, pca_vaf, rep_cycles
+    return per_trial_rows, mean_q_by_key, mean_dq_by_key, mean_aux_by_key, crp_summary, pca_vaf, rep_cycles
 
 
 def _aggregate_joints(
@@ -184,7 +180,7 @@ def _aggregate_joints(
     cond_curves: dict[tuple[int, int], list[FloatArray]] = defaultdict(list)
     for (subj, speed, grade), curve in mean_q_by_key.items():
         _ = subj
-        if group_filter is None or _condition_group(speed, grade) == group_filter:
+        if group_filter is None or condition_group(speed, grade) == group_filter:
             cond_curves[(speed, grade)].append(curve)
 
     cmc_between_std_list: list[FloatArray] = []
@@ -279,6 +275,50 @@ def _aggregate_aux(
     return rows
 
 
+def _evaluate_raw_human_baseline(
+    trials: list[DiscoveredTrial],
+) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """Compute raw human periodicity metrics (HER, BAS, Within/Between CMC, CRP) across all valid trials."""
+    her_acc = defaultdict(list)
+    bas_acc = defaultdict(list)
+    cmc_w_acc = defaultdict(list)
+    crp_acc: dict[str, list[float]] = defaultdict(list)
+    cond_curves: dict[tuple[int, int], list[FloatArray]] = defaultdict(list)
+
+    for trial in trials:
+        cycles_q, cycles_phase = extract_raw_human_cycles(trial.mat_path)
+        her_p, _ = compute_her_phase_domain(cycles_q, max_harmonic=3)
+        mean_q = np.mean(cycles_q, axis=0)
+        bas, _ = compute_bilateral_symmetry(mean_q)
+        cmc_w = compute_cmc(cycles_q, remove_offset=True)
+        crp_dp = compute_crp_deviation_phase(cycles_phase)
+
+        for j, jname in enumerate(LEG_JOINTS):
+            her_acc[jname].append(0.5 * float(her_p[j] + her_p[j + 6]))
+            bas_acc[jname].append(float(bas[j]))
+            cmc_w_acc[jname].append(0.5 * float(cmc_w[j] + cmc_w[j + 6]))
+        for pair_name, dp_val in crp_dp.items():
+            crp_acc[pair_name].append(dp_val)
+        cond_curves[(trial.speed_kph, trial.grade)].append(mean_q)
+
+    cb_rm = np.mean(
+        [compute_cmc(np.stack(v, axis=0), remove_offset=True) for v in cond_curves.values() if len(v) >= 2],
+        axis=0,
+    )
+    rows: list[dict[str, Any]] = []
+    for j, jname in enumerate(LEG_JOINTS):
+        rows.append(
+            {
+                "joint": jname,
+                "her_phase": float(np.mean(her_acc[jname])),
+                "bas": float(np.mean(bas_acc[jname])),
+                "cmc_within_rm": float(np.mean(cmc_w_acc[jname])),
+                "cmc_between_rm": 0.5 * float(cb_rm[j] + cb_rm[j + 6]),
+            }
+        )
+    return rows, {k: float(np.mean(v)) for k, v in crp_acc.items()}
+
+
 def _write_markdown_report(
     output_path: Path,
     n_trials: int,
@@ -290,6 +330,8 @@ def _write_markdown_report(
     cross_method_scores: dict[str, dict[str, float]] | None,
     inter_proto_cmc: dict[str, FloatArray] | None,
     rto_cmc_gain: dict[str, float] | None,
+    embedding_health: list[dict[str, Any]] | None = None,
+    raw_human_summary: tuple[list[dict[str, Any]], dict[str, float]] | None = None,
 ) -> None:
     """Write a structured Markdown report summarizing P2 decoupling conclusions."""
     ordered = sorted(joint_overall, key=lambda r: r["composite_score"], reverse=True)
@@ -370,15 +412,44 @@ def _write_markdown_report(
         for jname in LEG_JOINTS:
             lines.append(f"| `{jname}` | {rto_cmc_gain[jname]:+.4f} |")
 
+    if embedding_health:
+        lines.extend(["", "## 8. P3 Pre-Check: 16D Phase-Space Embedding Health (Non-Self-Intersection)", ""])
+        lines.append("| Condition | 16D Non-Local Min Dist | 16D Transverse Radius | Sep. Ratio ($d/r_\\perp$) | 16D Orbit Diam. | Single Ankle 2D Non-Local Dist |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
+        for row in embedding_health:
+            lbl = f"Run {row['speed_kph']} km/h" if row["speed_kph"] >= 6 else f"Walk {row['speed_kph']} km/h ({row['grade']}%)"
+            lines.append(
+                f"| {lbl} | {row['d_nonlocal_16d']:.3f} | {row['r_transverse_16d']:.3f} | "
+                f"**{row['sep_ratio_16d']:.2f}×** | {row['orbit_diam_16d']:.2f} | {row['d_nonlocal_ankle2d']:.3f} |"
+            )
+
+    if raw_human_summary:
+        raw_rows, raw_crp = raw_human_summary
+        raw_by_j = {r["joint"]: r for r in raw_rows}
+        g1_by_j = {r["joint"]: r for r in joint_overall}
+        lines.extend(["", "## 9. Retargeting-Induced Periodicity Control (Raw Human vs Retargeted G1)", ""])
+        lines.append("| Joint | HER (Raw / G1) | BAS (Raw / G1) | Within CMC rm (Raw / G1) | Between CMC rm (Raw / G1) |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: |")
+        for r in ordered:
+            j = r["joint"]
+            rr, gr = raw_by_j[j], g1_by_j[j]
+            lines.append(
+                f"| `{j}` | {rr['her_phase']:.3f} / {gr['her_phase']:.3f} | "
+                f"{rr['bas']:.3f} / {gr['bas']:.3f} | "
+                f"{rr['cmc_within_rm']:.3f} / {gr['cmc_within_rm']:.3f} | "
+                f"{rr['cmc_between_rm']:.3f} / {gr['cmc_between_rm']:.3f} |"
+            )
+        lines.extend(["", f"- **Hip–Knee CRP Deviation Phase (Raw Human vs G1)**: `{raw_crp['hip_pitch-knee']:.2f}°` vs `{crp_summary['hip_pitch-knee']:.2f}°`"])
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw-root", type=Path, default=DEFAULT_RAW_ROOT)
-    parser.add_argument("--processed-root", type=Path, default=DEFAULT_PROCESSED_ROOT)
-    parser.add_argument("--interim-root", type=Path, default=DEFAULT_INTERIM_ROOT)
+    parser.add_argument("--raw-root", type=Path, default=RAW_DATA_DIR)
+    parser.add_argument("--processed-root", type=Path, default=PROCESSED_DATA_DIR)
+    parser.add_argument("--interim-root", type=Path, default=INTERIM_DATA_DIR)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument(
         "--cross-check-methods",
@@ -390,14 +461,18 @@ def main() -> None:
         action="store_true",
         help="Also run Helwig (2011) piecewise RTO event-alignment sensitivity check.",
     )
+    parser.add_argument(
+        "--check-raw-human",
+        action="store_true",
+        help="Also compute raw human 12-DoF periodicity baseline across all 143 trials.",
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
-    all_trials = discover_locomotion_trials(args.raw_root)
-    trials = [t for t in all_trials if t.csv_name not in CORRUPTED_TRIALS]
+    trials = discover_locomotion_trials(args.raw_root, exclude_corrupted=True)
     print(f"[P2] Analyzing {len(trials)} valid trials from {args.processed_root}...")
 
-    per_trial, mean_q_map, mean_aux_map, crp_summary, pca_vaf, rep_cycles = _evaluate_dataset(
+    per_trial, mean_q_map, mean_dq_map, mean_aux_map, crp_summary, pca_vaf, rep_cycles = _evaluate_dataset(
         trials,
         lambda t: args.processed_root / t.subject / t.csv_name,
         piecewise_rto=False,
@@ -418,7 +493,7 @@ def main() -> None:
         shared_keys = sorted(mean_q_map.keys())
         curated_stack = np.stack([mean_q_map[k] for k in shared_keys], axis=0)
         for method in ("m1", "m2"):
-            m_rows, m_q_map, _, _, _, _ = _evaluate_dataset(
+            m_rows, m_q_map, _, _, _, _, _ = _evaluate_dataset(
                 trials,
                 lambda t, m=method: args.interim_root / t.subject / m / t.csv_name,
                 piecewise_rto=False,
@@ -431,7 +506,7 @@ def main() -> None:
     rto_cmc_gain: dict[str, float] | None = None
     if args.check_rto_alignment:
         print("[P2] Running piecewise RTO event-alignment sensitivity check...")
-        rto_rows, rto_q_map, _, _, _, _ = _evaluate_dataset(
+        rto_rows, rto_q_map, _, _, _, _, _ = _evaluate_dataset(
             trials,
             lambda t: args.processed_root / t.subject / t.csv_name,
             piecewise_rto=True,
@@ -440,13 +515,20 @@ def main() -> None:
         lin_lookup = {r["joint"]: r["cmc_within_rm"] for r in joint_overall}
         rto_cmc_gain = {r["joint"]: r["cmc_within_rm"] - lin_lookup[r["joint"]] for r in rto_summary}
 
+    embedding_health = compute_phase_space_embedding_health(mean_q_map, mean_dq_map)
+    raw_human_summary: tuple[list[dict[str, Any]], dict[str, float]] | None = None
+    if args.check_raw_human:
+        print("[P2] Computing raw human 12-DoF periodicity baseline across all valid trials...")
+        raw_human_summary = _evaluate_raw_human_baseline(trials)
+
     # Export CSV tables.
-    _write_csv(args.output_dir / "periodicity_per_trial.csv", per_trial)
-    _write_csv(
+    write_dict_csv(args.output_dir / "periodicity_per_trial.csv", per_trial)
+    write_dict_csv(
         args.output_dir / "periodicity_summary.csv",
         joint_overall + [row for g in CONDITION_GROUPS for row in joint_by_group[g]],
     )
-    _write_csv(args.output_dir / "aux_pelvis_summary.csv", aux_summary)
+    write_dict_csv(args.output_dir / "aux_pelvis_summary.csv", aux_summary)
+    write_dict_csv(args.output_dir / "embedding_health_16d.csv", embedding_health)
 
     # Export Markdown report.
     _write_markdown_report(
@@ -460,40 +542,68 @@ def main() -> None:
         cross_method_scores,
         inter_proto_cmc,
         rto_cmc_gain,
+        embedding_health=embedding_health,
+        raw_human_summary=raw_human_summary,
     )
 
-    # Generate publication figures.
-    plot_periodicity_scorecard(
+    # Generate publication-grade figures (each saved as .png and .svg).
+    plot_scorecard_heatmap(
         joint_overall,
-        joint_by_group,
-        args.output_dir / "fig1_periodicity_scorecard.png",
+        args.output_dir / "fig1_scorecard_heatmap",
     )
     if rep_cycles is not None:
-        plot_phase_portraits_and_spectra(
+        plot_phase_portraits(
             rep_cycles,
-            "S01 Walk 4 km/h 0%",
-            args.output_dir / "fig2_phase_portraits_and_spectra.png",
+            args.output_dir / "fig2_phase_portraits",
+        )
+        plot_harmonic_spectrum(
+            rep_cycles,
+            joint_overall,
+            args.output_dir / "fig3_harmonic_spectrum",
         )
     speed_curves: dict[int, FloatArray] = {}
     for speed in (3, 4, 5, 6, 7, 8):
         curves = [v for (_, sp, gr), v in mean_q_map.items() if sp == speed and gr == 0]
         if curves:
             speed_curves[speed] = np.mean(curves, axis=0)
-    plot_coordination_and_manifold(
+    plot_cyclogram_speeds(
         speed_curves,
+        args.output_dir / "fig4_cyclogram_speeds",
+    )
+    plot_crp_and_pca(
         crp_summary,
         pca_vaf,
-        args.output_dir / "fig3_coordination_and_manifold.png",
+        args.output_dir / "fig5_crp_and_pca",
     )
-    plot_cross_method_and_aux(
-        cross_method_scores,
-        aux_summary,
-        args.output_dir / "fig4_cross_method_and_aux.png",
+    plot_cross_subject_waveforms(
+        mean_q_map,
+        args.output_dir / "fig6_cross_subject_waveforms",
     )
-    plot_cross_subject_and_condition(
+    plot_robustness_heatmaps(
         per_trial,
         mean_q_map,
-        args.output_dir / "fig5_cross_subject_and_condition.png",
+        args.output_dir / "fig7_robustness_heatmaps",
+    )
+    plot_method_and_aux(
+        cross_method_scores,
+        aux_summary,
+        args.output_dir / "fig8_method_and_aux",
+    )
+    raw_hip_knee_walk4 = {
+        t.subject: load_raw_hip_knee_cycle_mean(t.mat_path)
+        for t in trials
+        if t.speed_kph == 4 and t.grade == 0
+    }
+    if raw_hip_knee_walk4:
+        plot_dc_hip_knee_cyclogram(
+            raw_hip_knee_walk4,
+            mean_q_map,
+            args.output_dir / "fig9_dc_hip_knee_cyclogram",
+        )
+    plot_dc_multi_subject_phase_portraits(
+        mean_q_map,
+        mean_dq_map,
+        args.output_dir / "fig10_dc_multi_subject_phase_portraits",
     )
 
     elapsed = time.perf_counter() - t0

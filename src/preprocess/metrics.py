@@ -10,6 +10,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from src.config import condition_group
 from src.preprocess.common import (
     CSV_COLUMNS,
     CSV_QUATERNION_TOLERANCE,
@@ -344,11 +345,7 @@ def evaluate_trial_full(
         "speed_kph": trial.meta.speed_kph,
         "grade": trial.meta.grade,
         "gait_type": "running" if trial.meta.speed_kph >= 6 else "walking",
-        "condition_group": (
-            "Run (6-8 km/h)"
-            if trial.meta.speed_kph >= 6
-            else ("Walk Flat (0%)" if trial.meta.grade == 0 else "Walk Incline (5-10%)")
-        ),
+        "condition_group": condition_group(trial.meta.speed_kph, trial.meta.grade),
         "n_cycles": len(cycle_q),
         **integrity,
         "mpjpe_mm": compute_keypoint_mpjpe(kin, targets) if integrity["frame_match_ok"] else float("nan"),

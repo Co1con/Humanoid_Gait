@@ -2,75 +2,29 @@
 
 import argparse
 import os
-import re
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from src.config import (
+    INTERIM_DATA_DIR,
+    RAW_DATA_DIR,
+    DiscoveredTrial,
+    discover_locomotion_trials,
+)
 from src.preprocess import m1_geometric_ik, m2_com_contact_qp, m3_morphing_traj_opt
 from src.preprocess.common import G1KinematicsHelper
 
-DEFAULT_RAW_ROOT = ROOT / "dataset" / "raw"
-DEFAULT_PROCESSED_ROOT = ROOT / "dataset" / "processed"
 METHODS = {
     "m1": m1_geometric_ik.retarget_file,
     "m2": m2_com_contact_qp.retarget_file,
     "m3": m3_morphing_traj_opt.retarget_file,
 }
-_SPEED_PATTERN = re.compile(r"(\d+)KPH", re.IGNORECASE)
-_SUBJECT_PATTERN = re.compile(r"S\d{2}")
 
 _WORKER_G1: G1KinematicsHelper | None = None
-
-
-@dataclass(frozen=True)
-class DiscoveredTrial:
-    """Raw locomotion trial discovered under dataset/raw/Sxx."""
-
-    subject: str
-    mat_path: Path
-    gait_type: str
-    speed_kph: int
-    grade: int
-
-    @property
-    def csv_name(self) -> str:
-        """Return Sxx_Vxx_Dxx.csv with zero-padded speed and grade (00, 05, 10)."""
-        return f"{self.subject}_V{self.speed_kph:02d}_D{self.grade:02d}.csv"
-
-
-def discover_locomotion_trials(raw_root: Path) -> list[DiscoveredTrial]:
-    """Scan all Sxx folders for walking/running .mat files and parse speed/grade."""
-    trials: list[DiscoveredTrial] = []
-    for subject_dir in sorted(raw_root.iterdir()):
-        if not subject_dir.is_dir() or _SUBJECT_PATTERN.fullmatch(subject_dir.name) is None:
-            continue
-        subject = subject_dir.name
-        for mat_path in sorted(subject_dir.glob("*.mat")):
-            stem = mat_path.stem
-            lower = stem.lower()
-            is_walking = "walking" in lower
-            is_running = "running" in lower
-            if not (is_walking or is_running):
-                continue
-            speed_match = _SPEED_PATTERN.search(stem)
-            if speed_match is None:
-                raise ValueError(f"Could not parse speed before KPH from {mat_path.name}")
-            speed_kph = int(speed_match.group(1))
-            if is_walking:
-                grade = int(stem.rsplit("_", 1)[-1])
-                gait_type = "walking"
-            else:
-                grade = 0
-                gait_type = "running"
-            trials.append(DiscoveredTrial(subject, mat_path, gait_type, speed_kph, grade))
-
-    trials.sort(key=lambda item: (item.subject, item.speed_kph, item.grade, item.mat_path.name))
-    return trials
 
 
 def _init_worker() -> None:
@@ -103,8 +57,8 @@ def parse_args() -> argparse.Namespace:
         default="all",
         help="Retargeting method to run (m1, m2, m3, or all).",
     )
-    parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_ROOT)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_PROCESSED_ROOT)
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DATA_DIR)
+    parser.add_argument("--output-dir", type=Path, default=INTERIM_DATA_DIR)
     parser.add_argument("--workers", type=int, default=min(16, os.cpu_count() or 1))
     parser.add_argument("--skip-existing", action="store_true")
     return parser.parse_args()

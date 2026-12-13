@@ -9,7 +9,6 @@ import mujoco
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PROCESSED_ROOT = ROOT / "dataset" / "processed"
 CAMERA_DISTANCE = 2.5
 CAMERA_AZIMUTH = 125
 CAMERA_ELEVATION = -15
@@ -20,6 +19,7 @@ SUPPORTED_VELOCITIES = (3, 4, 5, 6, 7, 8)
 SUPPORTED_GRADES = (0, 5, 10)
 sys.path.insert(0, str(ROOT))
 
+from src.config import INTERIM_DATA_DIR, PROCESSED_DATA_DIR
 from src.preprocess.common import (
     METRIC_LABELS,
     G1KinematicsHelper,
@@ -79,26 +79,27 @@ def main() -> None:
     )
     parser.add_argument(
         "--method",
-        default="m3",
+        default=None,
         choices=SUPPORTED_METHODS,
-        help="Retargeting method directory under processed/Sxx/ (default: m3)",
+        help="Optional interim method under dataset/interim/Sxx/ (default: play dataset/processed/)",
     )
     parser.add_argument("--headless", action="store_true", help="Print metrics without a viewer")
     args = parser.parse_args()
 
     subject = f"S{int(args.subject):02d}" if args.subject.isdigit() else args.subject.upper()
     grade = args.deg
-    csv_path = (
-        DEFAULT_PROCESSED_ROOT
-        / subject
-        / args.method
-        / f"{subject}_V{args.vel:02d}_D{grade:02d}.csv"
-    )
+    csv_name = f"{subject}_V{args.vel:02d}_D{grade:02d}.csv"
+    if args.method is None:
+        csv_path = PROCESSED_DATA_DIR / subject / csv_name
+        source_label = "processed"
+    else:
+        csv_path = INTERIM_DATA_DIR / subject / args.method / csv_name
+        source_label = args.method
     rows = load_retargeted_csv(csv_path)
     g1 = G1KinematicsHelper(floor_grade=None if args.headless else grade)
     if args.headless:
         metrics = evaluate_retargeted_trajectory(rows, g1, grade)
-        print(f"{csv_path.name} [{args.method}] | grade {grade}% | {len(rows)} frames")
+        print(f"{csv_path.name} [{source_label}] | grade {grade}% | {len(rows)} frames")
         print("Stance estimated from sole clearance.")
         for key, label in METRIC_LABELS.items():
             print(f"{label:<29} {metrics[key]:10.4f}")

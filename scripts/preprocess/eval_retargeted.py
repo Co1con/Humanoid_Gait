@@ -1,7 +1,6 @@
 """Batch evaluation, integrity audit, and visualization for M1/M2/M3 retargeting."""
 
 import argparse
-import csv
 import os
 import sys
 import time
@@ -9,48 +8,39 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-import matplotlib
 import numpy as np
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.preprocess.run_retargeting import (
+from src.config import (
+    CONDITION_GROUPS,
+    CORRUPTED_TRIALS,
+    INTERIM_DATA_DIR,
+    OUTPUTS_DIR,
+    RAW_DATA_DIR,
     DiscoveredTrial,
     discover_locomotion_trials,
+    write_dict_csv,
 )
 from src.preprocess.common import G1KinematicsHelper
 from src.preprocess.loader import FloatArray
 from src.preprocess.metrics import (
-    CYCLE_RESAMPLE_POINTS,
     SUMMARY_METRIC_LABELS,
     compute_cross_subject_std,
     evaluate_trial_full,
 )
+from src.preprocess.plotting import (
+    plot_retarget_heatmaps,
+    plot_retarget_metrics,
+    plot_retarget_phase_portraits,
+    plot_retarget_waveforms,
+)
 
-DEFAULT_RAW_ROOT = ROOT / "dataset" / "raw"
-DEFAULT_PROCESSED_ROOT = ROOT / "dataset" / "processed"
-DEFAULT_OUTPUT_DIR = ROOT / "outputs" / "preprocess"
+DEFAULT_OUTPUT_DIR = OUTPUTS_DIR / "preprocess"
 ALL_METHODS = ("m1", "m2", "m3")
-# Raw dataset trials with verified upstream MoCap corruption (LASI/LPSI swapped -> LHJC shifted 20 cm).
-CORRUPTED_TRIALS = frozenset({"S03_V04_D10.csv"})
-CONDITION_GROUPS = ("Walk Flat (0%)", "Walk Incline (5-10%)", "Run (6-8 km/h)")
-METHOD_COLORS = {"m1": "#4C72B0", "m2": "#DD8452", "m3": "#55A868"}
 METHOD_LABELS = {"m1": "M1 (Geometric IK)", "m2": "M2 (CoM+Contact QP)", "m3": "M3 (Morphing TrajOpt)"}
 TOP_OUTLIER_METRICS = ("skating_mps", "penetration_peak_mm", "acceleration_rms", "mpjpe_mm")
-FIG1_METRICS = (
-    ("mpjpe_mm", "Keypoint MPJPE (mm)"),
-    ("foot_rot_err_deg", "Foot Orientation Err (deg)"),
-    ("skating_mps", "Stance Skating (m/s)"),
-    ("penetration_peak_mm", "Peak Penetration (mm)"),
-    ("contact_f1", "Contact Consistency F1"),
-    ("limit_hit_pct", "Joint Pos Limit Hits (%)"),
-    ("acceleration_rms", "Joint Acc RMS (rad/s²)"),
-    ("jerk_rms", "Joint Jerk RMS (rad/s³)"),
-)
 
 _WORKER_G1: G1KinematicsHelper | None = None
 
@@ -77,11 +67,7 @@ def _eval_one(
 
 def _write_csv(path: Path, fieldnames: list[str], rows: list[dict[str, Any]]) -> None:
     """Write a list of dictionaries to CSV with UTF-8 encoding."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
+    write_dict_csv(path, rows, fieldnames=fieldnames)
 
 
 def _summarize_by_condition(
@@ -233,167 +219,11 @@ def _write_markdown_report(
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _plot_metrics_by_condition(
-    summary_rows: list[dict[str, Any]],
-    methods: tuple[str, ...],
-    out_path: Path,
-) -> None:
-    """Plot 2x4 grouped bar chart comparing M1/M2/M3 across the three condition groups."""
-    fig, axes = plt.subplots(2, 4, figsize=(18, 8.5), constrained_layout=True)
-    x = np.arange(len(CONDITION_GROUPS))
-    width = 0.25
-    offsets = np.linspace(-width, width, len(methods)) if len(methods) > 1 else [0.0]
-
-    lookup = {(r["condition_group"], r["method"]): r for r in summary_rows}
-    for ax, (key, title) in zip(axes.flat, FIG1_METRICS):
-        for offset, method in zip(offsets, methods):
-            means = [lookup[(g, method)][f"{key}_mean"] for g in CONDITION_GROUPS]
-            stds = [lookup[(g, method)][f"{key}_std"] for g in CONDITION_GROUPS]
-            ax.bar(
-                x + offset,
-                means,
-                width=width,
-                yerr=stds,
-                capsize=3,
-                color=METHOD_COLORS[method],
-                label=METHOD_LABELS[method],
-                alpha=0.9,
-            )
-        ax.set_title(title, fontsize=11, fontweight="bold")
-        ax.set_xticks(x)
-        ax.set_xticklabels(["Walk\nFlat", "Walk\nIncline", "Run\n6-8 kph"], fontsize=9)
-        ax.grid(axis="y", linestyle="--", alpha=0.4)
-
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(
-        handles,
-        labels,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 1.03),
-        ncol=len(methods),
-        frameon=False,
-        fontsize=11,
-    )
-    fig.suptitle(
-        "Retargeting Quality Comparison Across Gait Regimes (mean ± std)",
-        fontsize=14,
-        y=1.08,
-    )
-    fig.savefig(out_path, dpi=200, bbox_inches="tight")
-    plt.close(fig)
-
-
-def _plot_waveforms_and_phase_portraits(
-    curves_q: dict[tuple[str, str, int, int], FloatArray],
-    curves_dq: dict[tuple[str, str, int, int], FloatArray],
-    methods: tuple[str, ...],
-    rep_subject: str,
-    out_path: Path,
-) -> None:
-    """Plot sagittal cycle waveforms and (q, dq) phase portraits for Walk 4 and Run 7."""
-    rep_conditions = [(4, 0, "Walk 4 km/h 0%"), (7, 0, "Run 7 km/h 0%")]
-    joints = [(6, "Right Hip Pitch"), (9, "Right Knee"), (10, "Right Ankle Pitch")]
-    phase = np.linspace(0.0, 100.0, CYCLE_RESAMPLE_POINTS)
-
-    fig, axes = plt.subplots(len(joints), 4, figsize=(18, 10.5), constrained_layout=True)
-    for row_idx, (j_idx, j_label) in enumerate(joints):
-        for c_idx, (vel, grade, c_label) in enumerate(rep_conditions):
-            ax_wave = axes[row_idx, 2 * c_idx]
-            ax_phase = axes[row_idx, 2 * c_idx + 1]
-            for method in methods:
-                key = (method, rep_subject, vel, grade)
-                if key not in curves_q:
-                    continue
-                q_deg = np.degrees(curves_q[key][:, j_idx])
-                dq_deg = np.degrees(curves_dq[key][:, j_idx])
-                rom = float(np.ptp(q_deg))
-                ax_wave.plot(
-                    phase,
-                    q_deg,
-                    color=METHOD_COLORS[method],
-                    lw=1.8,
-                    label=f"{method.upper()} (ROM {rom:.1f}°)",
-                )
-                ax_phase.plot(
-                    q_deg,
-                    dq_deg,
-                    color=METHOD_COLORS[method],
-                    lw=1.6,
-                    label=method.upper(),
-                )
-            ax_wave.set_title(f"{c_label} — {j_label} Waveform", fontsize=10, fontweight="bold")
-            ax_wave.set_xlabel("Gait Cycle (%)" if row_idx == len(joints) - 1 else "")
-            ax_wave.set_ylabel("Angle (deg)")
-            ax_wave.grid(True, linestyle="--", alpha=0.35)
-            ax_wave.legend(fontsize=8, frameon=False)
-
-            ax_phase.set_title(f"{c_label} — {j_label} Phase Portrait", fontsize=10, fontweight="bold")
-            ax_phase.set_xlabel("Angle (deg)" if row_idx == len(joints) - 1 else "")
-            ax_phase.set_ylabel("Ang. Vel (deg/s)")
-            ax_phase.grid(True, linestyle="--", alpha=0.35)
-
-    fig.suptitle(
-        f"Representative Cycle Waveforms & Phase Portraits ({rep_subject})",
-        fontsize=14,
-        y=1.02,
-    )
-    fig.savefig(out_path, dpi=200, bbox_inches="tight")
-    plt.close(fig)
-
-
-def _plot_outlier_heatmaps(
-    records: list[dict[str, Any]],
-    methods: tuple[str, ...],
-    out_path: Path,
-) -> None:
-    """Plot Subject x Condition heatmaps for skating and peak penetration per method."""
-    subjects = sorted({r["subject"] for r in records})
-    conditions = sorted({(r["speed_kph"], r["grade"]) for r in records})
-    cond_labels = [f"V{v}_D{g:02d}" for v, g in conditions]
-    heatmap_specs = [
-        ("skating_mps", "Stance Skating (m/s)", "YlOrRd"),
-        ("penetration_peak_mm", "Peak Penetration (mm)", "YlOrRd"),
-    ]
-
-    fig, axes = plt.subplots(
-        len(heatmap_specs),
-        len(methods),
-        figsize=(5.8 * len(methods), 4.8 * len(heatmap_specs)),
-        constrained_layout=True,
-    )
-    if len(methods) == 1:
-        axes = axes[:, None]
-
-    lookup = {(r["method"], r["subject"], r["speed_kph"], r["grade"]): r for r in records}
-    for row_idx, (metric, label, cmap) in enumerate(heatmap_specs):
-        all_vals = [float(r[metric]) for r in records if np.isfinite(r[metric])]
-        vmax = float(np.percentile(all_vals, 98)) if all_vals else 1.0
-        for col_idx, method in enumerate(methods):
-            grid = np.full((len(subjects), len(conditions)), np.nan)
-            for i, subj in enumerate(subjects):
-                for j, (vel, grade) in enumerate(conditions):
-                    rec = lookup.get((method, subj, vel, grade))
-                    if rec is not None:
-                        grid[i, j] = float(rec[metric])
-            ax = axes[row_idx, col_idx]
-            im = ax.imshow(grid, aspect="auto", cmap=cmap, vmin=0.0, vmax=max(vmax, 1e-6))
-            ax.set_title(f"{METHOD_LABELS[method]} — {label}", fontsize=10, fontweight="bold")
-            ax.set_xticks(range(len(conditions)))
-            ax.set_xticklabels(cond_labels, rotation=45, ha="right", fontsize=8)
-            ax.set_yticks(range(len(subjects)))
-            ax.set_yticklabels(subjects, fontsize=8)
-            fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03)
-
-    fig.suptitle("Subject × Condition Diagnostic Heatmaps", fontsize=14, y=1.02)
-    fig.savefig(out_path, dpi=200, bbox_inches="tight")
-    plt.close(fig)
-
-
 def parse_args() -> argparse.Namespace:
     """Parse CLI arguments for batch retargeting evaluation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_ROOT)
-    parser.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_ROOT)
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DATA_DIR)
+    parser.add_argument("--processed-dir", type=Path, default=INTERIM_DATA_DIR)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument(
         "--methods",
@@ -507,22 +337,28 @@ def main() -> None:
     )
 
     if not args.no_plots:
-        _plot_metrics_by_condition(
+        plot_retarget_metrics(
             summary_rows,
             methods,
-            args.output_dir / "fig1_metrics_by_condition.png",
+            args.output_dir / "fig1_retarget_metrics",
         )
-        _plot_waveforms_and_phase_portraits(
+        plot_retarget_waveforms(
+            curves_q,
+            methods,
+            args.rep_subject.upper(),
+            args.output_dir / "fig2_retarget_waveforms",
+        )
+        plot_retarget_phase_portraits(
             curves_q,
             curves_dq,
             methods,
             args.rep_subject.upper(),
-            args.output_dir / "fig2_waveform_and_phase_portrait.png",
+            args.output_dir / "fig3_retarget_phase_portraits",
         )
-        _plot_outlier_heatmaps(
+        plot_retarget_heatmaps(
             records,
             methods,
-            args.output_dir / "fig3_outlier_heatmaps.png",
+            args.output_dir / "fig4_retarget_heatmaps",
         )
 
     print(f"Done in {time.perf_counter() - t0:.1f}s. Outputs saved to: {args.output_dir}")
