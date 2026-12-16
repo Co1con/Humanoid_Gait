@@ -1,0 +1,21 @@
+{
+  "phase_definition": "isochronous",
+  "k_cpl": 0.35,
+  "test1_standing_initiation": {
+    "initial_phase_diff_deg": 5.0,
+    "settling_time_within_5deg_s": 1.4291667938232422,
+    "final_2s_max_err_deg": 4.439
+  },
+  "test2_unilateral_push_recovery": {
+    "push_time_s": 4.0,
+    "peak_phase_err_after_push_deg": 99.2,
+    "recovery_time_within_5deg_s": 0.695833683013916,
+    "final_2s_max_err_deg": 4.434
+  },
+  "test3_walk_to_run_bilateral": {
+    "max_phase_err_entire_sweep_deg": 55.156,
+    "mean_phase_err_entire_sweep_deg": 5.53,
+    "max_energy_err_left": 0.00944,
+    "max_energy_err_right": 0.0084
+  }
+}

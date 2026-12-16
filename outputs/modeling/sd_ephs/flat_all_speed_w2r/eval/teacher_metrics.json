@@ -1,0 +1,56 @@
+{
+  "3": {
+    "dsm_loss": 0.6731105446815491,
+    "sigma": 0.12,
+    "mean_orbit_score_norm": 1.500037670135498,
+    "inward_alignment_rate": 0.9996107434799533,
+    "outward_alignment_rate": 0.9218843172331544,
+    "outside_samples": 5138,
+    "hole_samples": 1677
+  },
+  "4": {
+    "dsm_loss": 0.6753017902374268,
+    "sigma": 0.12,
+    "mean_orbit_score_norm": 1.5669326782226562,
+    "inward_alignment_rate": 0.9996334982591167,
+    "outward_alignment_rate": 0.9245884227296867,
+    "outside_samples": 5457,
+    "hole_samples": 1883
+  },
+  "5": {
+    "dsm_loss": 0.6909781694412231,
+    "sigma": 0.12,
+    "mean_orbit_score_norm": 1.5649909973144531,
+    "inward_alignment_rate": 0.9963177275118359,
+    "outward_alignment_rate": 0.9264264264264265,
+    "outside_samples": 5703,
+    "hole_samples": 1998
+  },
+  "6": {
+    "dsm_loss": 0.7153871059417725,
+    "sigma": 0.12,
+    "mean_orbit_score_norm": 1.4942330121994019,
+    "inward_alignment_rate": 0.9840704647676162,
+    "outward_alignment_rate": 0.8944723618090452,
+    "outside_samples": 5336,
+    "hole_samples": 995
+  },
+  "7": {
+    "dsm_loss": 0.7112177014350891,
+    "sigma": 0.12,
+    "mean_orbit_score_norm": 1.7032846212387085,
+    "inward_alignment_rate": 0.9830079537237889,
+    "outward_alignment_rate": 0.890497737556561,
+    "outside_samples": 5532,
+    "hole_samples": 1105
+  },
+  "8": {
+    "dsm_loss": 0.7275034785270691,
+    "sigma": 0.12,
+    "mean_orbit_score_norm": 1.8284388780593872,
+    "inward_alignment_rate": 0.9874037788663401,
+    "outward_alignment_rate": 0.8679536679536679,
+    "outside_samples": 5716,
+    "hole_samples": 1295
+  }
+}

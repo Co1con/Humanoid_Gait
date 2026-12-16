@@ -1,0 +1,86 @@
+{
+  "S1_low_to_high_walk": {
+    "speed_range_kph": [
+      1.5,
+      5.5
+    ],
+    "freq_range_hz": [
+      0.608,
+      1.231
+    ],
+    "hip_range_deg": [
+      -26.19,
+      21.97
+    ],
+    "knee_range_deg": [
+      -5.1,
+      65.19
+    ],
+    "mean_abs_energy_err_after_1s": 0.0004,
+    "max_abs_energy_err_after_1s": 0.00345,
+    "all_finite": true
+  },
+  "S2_same_speed_w2r2w": {
+    "speed_range_kph": [
+      5.5,
+      5.5
+    ],
+    "freq_range_hz": [
+      1.231,
+      1.455
+    ],
+    "hip_range_deg": [
+      -27.61,
+      21.98
+    ],
+    "knee_range_deg": [
+      -4.35,
+      71.48
+    ],
+    "mean_abs_energy_err_after_1s": 0.00099,
+    "max_abs_energy_err_after_1s": 0.00842,
+    "all_finite": true
+  },
+  "S3_slow_jog_to_sprint_run": {
+    "speed_range_kph": [
+      4.5,
+      9.5
+    ],
+    "freq_range_hz": [
+      1.402,
+      1.665
+    ],
+    "hip_range_deg": [
+      -29.28,
+      17.87
+    ],
+    "knee_range_deg": [
+      6.14,
+      86.46
+    ],
+    "mean_abs_energy_err_after_1s": 0.0003,
+    "max_abs_energy_err_after_1s": 0.00378,
+    "all_finite": true
+  },
+  "S4_compound_mission": {
+    "speed_range_kph": [
+      2.0,
+      9.5
+    ],
+    "freq_range_hz": [
+      0.686,
+      1.665
+    ],
+    "hip_range_deg": [
+      -26.51,
+      21.52
+    ],
+    "knee_range_deg": [
+      -3.26,
+      75.0
+    ],
+    "mean_abs_energy_err_after_1s": 0.00101,
+    "max_abs_energy_err_after_1s": 0.00889,
+    "all_finite": true
+  }
+}

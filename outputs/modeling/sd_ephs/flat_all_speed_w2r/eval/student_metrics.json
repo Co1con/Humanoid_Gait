@@ -1,0 +1,116 @@
+{
+  "3": {
+    "chamfer_rmse_deg": 0.8127720885405983,
+    "cadence_gt_hz": 0.8351241636819725,
+    "cadence_target_hz": 0.8416340351104736,
+    "cadence_measured_hz": 0.8416314263212826,
+    "cadence_error_pct": 0.7791970251010749,
+    "target_error_pct": 0.0003099671688877592,
+    "target_within_0.5_pct": true,
+    "floquet_exponent_per_s": -9.693745613098145,
+    "ic_max_abs_energy_error_last_second": [
+      7.152557373046875e-07,
+      7.152557373046875e-07,
+      5.364418029785156e-07,
+      4.76837158203125e-07
+    ],
+    "all_ics_converged": true,
+    "min_grad_norm_outside_core": 0.08322744071483612,
+    "near_critical_detected": false
+  },
+  "4": {
+    "chamfer_rmse_deg": 0.9897606921072339,
+    "cadence_gt_hz": 1.0102979151325984,
+    "cadence_target_hz": 0.9972782135009766,
+    "cadence_measured_hz": 0.9972753036016665,
+    "cadence_error_pct": 1.2889872715636241,
+    "target_error_pct": 0.0002917841050442682,
+    "target_within_0.5_pct": true,
+    "floquet_exponent_per_s": -9.676568031311035,
+    "ic_max_abs_energy_error_last_second": [
+      5.364418029785156e-07,
+      7.152557373046875e-07,
+      6.556510925292969e-07,
+      5.960464477539062e-07
+    ],
+    "all_ics_converged": true,
+    "min_grad_norm_outside_core": 0.10709371417760849,
+    "near_critical_detected": false
+  },
+  "5": {
+    "chamfer_rmse_deg": 1.2319140572620757,
+    "cadence_gt_hz": 1.1464124493192551,
+    "cadence_target_hz": 1.1529223918914795,
+    "cadence_measured_hz": 1.1529152356283452,
+    "cadence_error_pct": 0.567229212571041,
+    "target_error_pct": 0.0006207064052743405,
+    "target_within_0.5_pct": true,
+    "floquet_exponent_per_s": -9.684768676757812,
+    "ic_max_abs_energy_error_last_second": [
+      7.152557373046875e-07,
+      7.152557373046875e-07,
+      7.152557373046875e-07,
+      7.152557373046875e-07
+    ],
+    "all_ics_converged": true,
+    "min_grad_norm_outside_core": 0.037647001445293427,
+    "near_critical_detected": false
+  },
+  "6": {
+    "chamfer_rmse_deg": 1.5370782639509277,
+    "cadence_gt_hz": 1.4810021788884626,
+    "cadence_target_hz": 1.4809142351150513,
+    "cadence_measured_hz": 1.4809064424768745,
+    "cadence_error_pct": 0.0064642991720598175,
+    "target_error_pct": 0.0005262045560727735,
+    "target_within_0.5_pct": true,
+    "floquet_exponent_per_s": -9.738826751708984,
+    "ic_max_abs_energy_error_last_second": [
+      2.384185791015625e-06,
+      2.384185791015625e-06,
+      2.5033950805664062e-06,
+      2.384185791015625e-06
+    ],
+    "all_ics_converged": true,
+    "min_grad_norm_outside_core": 5.233953197603114e-05,
+    "near_critical_detected": true
+  },
+  "7": {
+    "chamfer_rmse_deg": 1.348119473974717,
+    "cadence_gt_hz": 1.5334028559512929,
+    "cadence_target_hz": 1.533578634262085,
+    "cadence_measured_hz": 1.5335653883312834,
+    "cadence_error_pct": 0.01059945723720368,
+    "target_error_pct": 0.0008637268742228699,
+    "target_within_0.5_pct": true,
+    "floquet_exponent_per_s": -9.722210884094238,
+    "ic_max_abs_energy_error_last_second": [
+      3.337860107421875e-06,
+      3.4570693969726562e-06,
+      3.337860107421875e-06,
+      3.4570693969726562e-06
+    ],
+    "all_ics_converged": true,
+    "min_grad_norm_outside_core": 0.006325769238173962,
+    "near_critical_detected": false
+  },
+  "8": {
+    "chamfer_rmse_deg": 1.3395798160255386,
+    "cadence_gt_hz": 1.586330939104726,
+    "cadence_target_hz": 1.5862430334091187,
+    "cadence_measured_hz": 1.5862222890541278,
+    "cadence_error_pct": 0.0068491414950022644,
+    "target_error_pct": 0.0013077664994587401,
+    "target_within_0.5_pct": true,
+    "floquet_exponent_per_s": -9.679682731628418,
+    "ic_max_abs_energy_error_last_second": [
+      7.033348083496094e-06,
+      7.152557373046875e-06,
+      7.152557373046875e-06,
+      7.152557373046875e-06
+    ],
+    "all_ics_converged": true,
+    "min_grad_norm_outside_core": 0.009109977632761002,
+    "near_critical_detected": false
+  }
+}
