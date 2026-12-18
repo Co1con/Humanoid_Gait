@@ -24,12 +24,13 @@ venv/
 env/
 
 # ==============================================================================
-# Training Checkpoints, Logs & Large Simulation Artifacts (P3-P7)
+# Training Logs & Large Simulation Artifacts (P3-P7)
+# (Model weights *.pt / *.pth / *.onnx are allowed for remote sync)
 # ==============================================================================
-*.pt
-*.pth
+# *.pt
+# *.pth
 *.ckpt
-*.onnx
+# *.onnx
 *.safetensors
 *.mp4
 *.avi
