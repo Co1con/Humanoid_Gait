@@ -18,11 +18,25 @@ def test_task_registrations():
             "env_cfg_entry_point": "humanoid_gait_rl.tasks.locomotion.config.g1.env_cfg:LocomotionEnvCfg",
             "default_agent": "rsl_rl",
         },
+        "HumanoidGaitRl-Locomotion-G1-Baseline": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "humanoid_gait_rl.tasks.locomotion.config.g1.env_cfg:G1BaselineEnvCfg",
+            "default_agent": "rsl_rl",
+        },
+        "HumanoidGaitRl-Locomotion-G1-SDEPHS": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "humanoid_gait_rl.tasks.locomotion.config.g1.env_cfg:G1SDEPHSEnvCfg",
+            "default_agent": "rsl_rl",
+        },
+        "HumanoidGaitRl-Locomotion-G1-SDEPHS-Play": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "humanoid_gait_rl.tasks.locomotion.config.g1.env_cfg:G1SDEPHSPlayEnvCfg",
+            "default_agent": "rsl_rl",
+        },
     }
 
     for task_id, expected_values in expected.items():
         spec = gym.spec(task_id)
         assert spec.entry_point == expected_values["entry_point"]
         assert spec.kwargs["env_cfg_entry_point"] == expected_values["env_cfg_entry_point"]
-        if "default_agent" in expected_values:
-            assert spec.kwargs["default_agent"] == expected_values["default_agent"]
+        assert spec.kwargs["default_agent"] == expected_values["default_agent"]
