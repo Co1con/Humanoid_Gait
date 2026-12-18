@@ -47,7 +47,7 @@ def staged_forward_velocity_curriculum(
         ranges.ang_vel_z = (-stage_wz_caps[0], stage_wz_caps[0])
 
     vx_max = float(ranges.lin_vel_x[1])
-    if len(env_ids) == 0:
+    if not isinstance(env_ids, slice) and len(env_ids) == 0:
         return torch.tensor(vx_max, device=env.device)
 
     common_step = int(getattr(env, "common_step_counter", 0))
