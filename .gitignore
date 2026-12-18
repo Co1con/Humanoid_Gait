@@ -54,8 +54,3 @@ desktop.ini
 .idea/
 *.swp
 *.swo
-
-# ==============================================================================
-# Third-Party Training Frameworks (cloned separately; pinned commits documented)
-# ==============================================================================
-src/training/IsaacLab/

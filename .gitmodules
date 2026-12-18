@@ -1,0 +1,3 @@
+[submodule "src/training/IsaacLab"]
+	path = src/training/IsaacLab
+	url = https://github.com/isaac-sim/IsaacLab.git
