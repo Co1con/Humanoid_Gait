@@ -206,13 +206,16 @@ def _ellipse_phase(student: _StandalonePHSStudent, x: Tensor) -> Tensor:
 def _load_standalone_student(path: str | Path, device: str | torch.device) -> _StandalonePHSStudent:
     ckpt_path = Path(path)
     if not ckpt_path.exists():
-        # Resolve relative to Humanoid_Gait repository root
-        repo_candidate = Path(__file__).resolve().parents[5] / ckpt_path
-        if repo_candidate.exists():
-            ckpt_path = repo_candidate
+        # Walk up ancestor directories so relative paths resolve regardless of cwd
+        for parent in Path(__file__).resolve().parents:
+            candidate = parent / ckpt_path
+            if candidate.exists():
+                ckpt_path = candidate
+                break
         else:
+            repo_root = Path(__file__).resolve().parents[6]
             raise FileNotFoundError(
-                f"SD-EPHS student checkpoint not found at '{path}' or '{repo_candidate}'."
+                f"SD-EPHS student checkpoint not found at '{path}' or '{repo_root / ckpt_path}'."
             )
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
