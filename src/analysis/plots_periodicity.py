@@ -74,7 +74,9 @@ def plot_overview_scorecard(
     out_dir: Path,
 ) -> None:
     """Plot 6-speed cross-subject and per-subject (S01-S12) 6-joint x 5-metric heatmaps."""
-    flat_rows = [r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS]
+    flat_rows = [
+        r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS
+    ]
     row_labels = [joint_label(j) for j in ORDERED_JOINTS]
 
     # Index lookup for fast per-(subject, speed) retrieval.
@@ -145,8 +147,12 @@ def plot_overview_scorecard(
             if idx < 3:
                 ax.set_xticks(range(len(s_col_labels)), [""] * len(s_col_labels))
         if im_s is not None:
-            fig.colorbar(im_s, ax=axes, fraction=0.022, pad=0.02, label="Metric value (CMC uses rm)")
-        fig.suptitle(f"Subject {subj} — per-speed metric overview (6 joints × 5 metrics)", fontsize=12.0)
+            fig.colorbar(
+                im_s, ax=axes, fraction=0.022, pad=0.02, label="Metric value (CMC uses rm)"
+            )
+        fig.suptitle(
+            f"Subject {subj} — per-speed metric overview (6 joints × 5 metrics)", fontsize=12.0
+        )
         save_figure(fig, per_subj_dir / f"overview_{subj}")
 
     # 3. Data completeness: valid stride count per (subject, speed).
@@ -199,8 +205,10 @@ def plot_her_diagnostics(
     subjects: list[str],
     out_dir: Path,
 ) -> None:
-    """Plot HER(phase), HER(Welch), HER drift across 6 speeds, and 6-speed harmonic energy profiles."""
-    flat_rows = [r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS]
+    """Plot phase and Welch HER, HER drift, and harmonic energy at six speeds."""
+    flat_rows = [
+        r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS
+    ]
 
     def _adaptive_ylim(
         mat: FloatArray,
@@ -223,14 +231,19 @@ def plot_her_diagnostics(
             y_hi = min(hard_hi, y_hi)
         return (y_lo, y_hi)
 
-    # 1. HER(phase) and HER(welch) 2x3 panels: shared y-axis within each figure, auto-fitted to its 6 joints.
+    # Share the y-axis across six joints within each phase or Welch HER figure.
     for metric_suffix, ylabel, fname in (
         ("her_phase", "HER (phase-domain)", "her_phase_by_speed"),
         ("her_welch", "HER (Welch time-domain)", "her_welch_by_speed"),
     ):
-        mats = [build_subject_speed_matrix(flat_rows, subjects, f"{jname}_{metric_suffix}") for jname in ORDERED_JOINTS]
+        mats = [
+            build_subject_speed_matrix(flat_rows, subjects, f"{jname}_{metric_suffix}")
+            for jname in ORDERED_JOINTS
+        ]
         ylim = _adaptive_ylim(np.stack(mats, axis=0), hard_lo=0.0, hard_hi=1.02, min_span=0.08)
-        fig, axes = plt.subplots(2, 3, figsize=(10.6, 5.9), sharex=True, sharey=True, constrained_layout=True)
+        fig, axes = plt.subplots(
+            2, 3, figsize=(10.6, 5.9), sharex=True, sharey=True, constrained_layout=True
+        )
         for idx, (ax, jname, mat) in enumerate(zip(axes.flat, ORDERED_JOINTS, mats)):
             plot_speed_trajectories_panel(
                 ax,
@@ -253,7 +266,9 @@ def plot_her_diagnostics(
         for jname in ORDERED_JOINTS
     ]
     ylim_drift = _adaptive_ylim(np.stack(diffs, axis=0), min_span=0.08)
-    fig, axes = plt.subplots(2, 3, figsize=(10.6, 5.9), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(10.6, 5.9), sharex=True, sharey=True, constrained_layout=True
+    )
     for idx, (ax, jname, diff) in enumerate(zip(axes.flat, ORDERED_JOINTS, diffs)):
         plot_speed_trajectories_panel(
             ax,
@@ -270,14 +285,20 @@ def plot_her_diagnostics(
     save_figure(fig, out_dir / "her_drift_by_speed")
 
     # 3. 6-speed harmonic energy breakdown (H1, H2, H3, H4+) + K95 annotations.
-    fig, axes = plt.subplots(2, 3, figsize=(12.4, 6.8), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(12.4, 6.8), sharex=True, sharey=True, constrained_layout=True
+    )
     band_colors = (BLUE, SKY, GREEN, ORANGE)
     band_labels = ("H1 (1st)", "H2 (2nd)", "H3 (3rd)", "H4+ (higher)")
     x = np.arange(len(ORDERED_JOINTS))
     x_labels = [joint_label(j).replace(" ", "\n") for j in ORDERED_JOINTS]
 
     for idx, (ax, sp) in enumerate(zip(axes.flat, FLAT_SPEEDS)):
-        curves = [q for (_, speed, grade), q in sorted(mean_q_by_key.items()) if speed == sp and grade == 0]
+        curves = [
+            q
+            for (_, speed, grade), q in sorted(mean_q_by_key.items())
+            if speed == sp and grade == 0
+        ]
         if not curves:
             continue
         shares, _ = _harmonic_breakdown(curves)
@@ -313,10 +334,14 @@ def plot_orbital_coherence_diagnostics(
     out_dir: Path,
 ) -> None:
     """Plot OC across 6 speeds and 12-subject physical DC phase portraits for all 6 flat speeds."""
-    flat_rows = [r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS]
+    flat_rows = [
+        r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS
+    ]
 
     # 1. OC across 6 speeds (2x3).
-    fig, axes = plt.subplots(2, 3, figsize=(10.2, 5.8), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(10.2, 5.8), sharex=True, sharey=True, constrained_layout=True
+    )
     for idx, (ax, jname) in enumerate(zip(axes.flat, ORDERED_JOINTS)):
         mat = build_subject_speed_matrix(flat_rows, subjects, f"{jname}_oc")
         plot_speed_trajectories_panel(
@@ -339,8 +364,12 @@ def plot_orbital_coherence_diagnostics(
             continue
         fig, axes = plt.subplots(2, 3, figsize=(10.0, 6.0), constrained_layout=True)
         for ax, jname in zip(axes.flat, ORDERED_JOINTS):
-            q_deg = np.stack([np.rad2deg(left_channel(mean_q_by_key[k], jname)) for k in keys], axis=0)
-            dq_deg = np.stack([np.rad2deg(left_channel(mean_dq_by_key[k], jname)) for k in keys], axis=0)
+            q_deg = np.stack(
+                [np.rad2deg(left_channel(mean_q_by_key[k], jname)) for k in keys], axis=0
+            )
+            dq_deg = np.stack(
+                [np.rad2deg(left_channel(mean_dq_by_key[k], jname)) for k in keys], axis=0
+            )
             cmc_std = float(compute_cmc(q_deg[:, :, None], remove_offset=False)[0])
             dc_sd = float(np.std(q_deg.mean(axis=1), ddof=int(len(keys) > 1)))
 
@@ -366,12 +395,16 @@ def plot_orbital_coherence_diagnostics(
                 lw=0.9,
                 zorder=5,
             )
-            ax.set_title(f"{joint_label(jname)}\nCMC(std)={cmc_std:.3f}, DC SD={dc_sd:.1f}°", fontsize=10.0)
+            ax.set_title(
+                f"{joint_label(jname)}\nCMC(std)={cmc_std:.3f}, DC SD={dc_sd:.1f}°", fontsize=10.0
+            )
             ax.margins(x=0.10, y=0.12)
             ax.grid(True)
 
         gait_name = "Walk" if sp <= 5 else "Run"
-        fig.suptitle(f"Physical phase portraits with DC — {gait_name} {sp} km/h (● RHS)", fontsize=11.5)
+        fig.suptitle(
+            f"Physical phase portraits with DC — {gait_name} {sp} km/h (● RHS)", fontsize=11.5
+        )
         fig.supxlabel("Angle with DC (°)", fontsize=10.8)
         fig.supylabel("Angular velocity (°/s)", fontsize=10.8)
         save_figure(fig, out_dir / f"dc_phase_portraits_{speed_tag(sp)}")

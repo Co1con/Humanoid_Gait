@@ -1,5 +1,7 @@
 """Single-joint periodicity metrics (HER, K95, Orbital Coherence, and phase monotonicity)."""
 
+from __future__ import annotations
+
 import numpy as np
 from scipy.signal import welch
 

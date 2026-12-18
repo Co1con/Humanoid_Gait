@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
+import itertools
 import math
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 from matplotlib import colormaps
@@ -17,13 +18,16 @@ from matplotlib.path import Path as Polygon
 from scipy.spatial import cKDTree
 from torch import Tensor
 
-from .data import GaitData, ReferenceOrbit
-from .model import ConditionPrior, DiffusionScoreTeacher, EnergyShapedPHSStudent, PCAEllipseSkeleton
+from src.config import ensure_dir, write_json
+from src.plotting import BLUE, INK, ORANGE, PUB_STYLE, TEAL, save_figure
 
-BLUE = "#1366a3"
-ORANGE = "#d45626"
-INK = "#162d40"
-TEAL = "#008671"
+from .data import GaitData, ReferenceOrbit
+from .model import (
+    ConditionPrior,
+    DiffusionScoreTeacher,
+    EnergyShapedPHSStudent,
+    PCAEllipseSkeleton,
+)
 
 
 def _closed(points: np.ndarray) -> np.ndarray:
@@ -45,14 +49,12 @@ def _label_plane(axis, speed: int) -> None:
 
 
 def _save_figure(figure: Figure, output_dir: Path, name: str) -> None:
-    for extension in ("png", "svg"):
-        figure.savefig(output_dir / f"{name}.{extension}", dpi=200, bbox_inches="tight")
-    figure.clear()
+    save_figure(figure, output_dir / name)
 
 
 def _report(metrics: dict, labels: dict, output_dir: Path, stage: str) -> None:
     path = output_dir / f"{stage}_metrics.json"
-    path.write_text(json.dumps(metrics, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    write_json(path, metrics)
     figure = Figure(figsize=(4.1 * len(labels), 3.5), layout="constrained")
     speeds = list(metrics)
     for index, (key, label) in enumerate(labels.items(), start=1):
@@ -89,8 +91,17 @@ def _quiver(axis, hip: np.ndarray, knee: np.ndarray, vectors: np.ndarray, color:
     field = vectors.reshape(*hip.shape, 2)[selected]
     norm = np.linalg.norm(field, axis=-1, keepdims=True)
     field = field / np.maximum(norm, 1e-8)
-    axis.quiver(hip[selected], knee[selected], field[..., 0], field[..., 1],
-                color=color, alpha=0.72, angles="xy", scale=39, width=0.003)
+    axis.quiver(
+        hip[selected],
+        knee[selected],
+        field[..., 0],
+        field[..., 1],
+        color=color,
+        alpha=0.72,
+        angles="xy",
+        scale=39,
+        width=0.003,
+    )
 
 
 def _score_alignment(grid: np.ndarray, scores: np.ndarray, orbit: np.ndarray, sigma: float) -> dict:
@@ -107,7 +118,9 @@ def _score_alignment(grid: np.ndarray, scores: np.ndarray, orbit: np.ndarray, si
     outside_band = (~inside) & (distances > sigma) & (distances <= 0.65)
     hole = inside & (distances > sigma)
     return {
-        "inward_alignment_rate": float(aligned[outside_band].mean()) if outside_band.any() else None,
+        "inward_alignment_rate": float(aligned[outside_band].mean())
+        if outside_band.any()
+        else None,
         "outward_alignment_rate": float(aligned[hole].mean()) if hole.any() else None,
         "outside_samples": int(outside_band.sum()),
         "hole_samples": int(hole.sum()),
@@ -115,49 +128,59 @@ def _score_alignment(grid: np.ndarray, scores: np.ndarray, orbit: np.ndarray, si
 
 
 @torch.no_grad()
-def evaluate_and_plot_teacher(teacher: DiffusionScoreTeacher, data: GaitData, output_dir: Path) -> dict:
+def evaluate_and_plot_teacher(
+    teacher: DiffusionScoreTeacher, data: GaitData, output_dir: Path
+) -> dict:
     """Evaluate pooled DSM and fixed-noise score geometry, separately for each speed."""
-    output_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(output_dir)
     teacher.eval()
     device = next(teacher.parameters()).device
     prior = ConditionPrior(data.prior_params).to(device)
     skeleton = PCAEllipseSkeleton(data.ellipse_params).to(device)
     sigma = min(max(0.12, teacher.sigma_min), teacher.sigma_max)
     noise = torch.tensor(sigma, device=device)
-    figure, axes = _panels(len(data.speeds))
-    metrics = {}
-    for speed, axis in zip(data.speeds, axes):
-        orbit = data.ref_orbits[speed]
-        frames = torch.as_tensor(data.x[data.speed_kph == speed], device=device)
-        cond = prior.cond_vector(frames.new_tensor(speed), frames.new_tensor(speed >= 6))
-        total = frames.new_zeros(())
-        for batch in frames.split(8192):
-            total += len(batch) * teacher.dsm_loss(batch, cond.expand_as(batch))
-        reference = frames.new_tensor(orbit.x)
-        orbit_score = teacher.score(reference, noise, cond.expand_as(reference))
-        grid, hip, knee = _plane_grid(skeleton, orbit, 145)
-        scores = teacher.score(grid, noise, cond.expand_as(grid)).cpu().numpy()
-        metrics[speed] = {
-            "dsm_loss": float(total / len(frames)),
-            "sigma": sigma,
-            "mean_orbit_score_norm": float(orbit_score.norm(dim=-1).mean()),
-            **_score_alignment(grid.cpu().numpy(), scores, orbit.x, sigma),
-        }
-        magnitude = np.linalg.norm(scores, axis=-1).reshape(hip.shape)
-        heat = axis.contourf(hip, knee, magnitude, levels=22, cmap="viridis")
-        figure.colorbar(heat, ax=axis, shrink=0.8, label="Score norm")
-        cloud = frames.cpu().numpy() * skeleton.scale_deg + orbit.center_deg
-        axis.scatter(*cloud.T, s=1, alpha=0.075, color="white", rasterized=True)
-        _quiver(axis, hip, knee, scores, "white")
-        axis.plot(*_closed(orbit.q_deg).T, color="#ff9f42", lw=2.3, label="RHS mean")
-        axis.legend(loc="upper right", fontsize=8)
-        _label_plane(axis, speed)
-    figure.suptitle(f"Conditional score fields · σ = {sigma:.3g}")
-    _save_figure(figure, output_dir, "teacher_score_fields")
-    _report(metrics, {
-        "dsm_loss": "DSM loss", "mean_orbit_score_norm": "Mean score norm on orbit",
-        "inward_alignment_rate": "Outside: inward fraction", "outward_alignment_rate": "Hole: outward fraction",
-    }, output_dir, "teacher")
+    with mpl.rc_context(PUB_STYLE):
+        figure, axes = _panels(len(data.speeds))
+        metrics = {}
+        for speed, axis in zip(data.speeds, axes):
+            orbit = data.ref_orbits[speed]
+            frames = torch.as_tensor(data.x[data.speed_kph == speed], device=device)
+            cond = prior.cond_vector(frames.new_tensor(speed), frames.new_tensor(speed >= 6))
+            total = frames.new_zeros(())
+            for batch in frames.split(8192):
+                total += len(batch) * teacher.dsm_loss(batch, cond.expand_as(batch))
+            reference = frames.new_tensor(orbit.x)
+            orbit_score = teacher.score(reference, noise, cond.expand_as(reference))
+            grid, hip, knee = _plane_grid(skeleton, orbit, 145)
+            scores = teacher.score(grid, noise, cond.expand_as(grid)).cpu().numpy()
+            metrics[speed] = {
+                "dsm_loss": float(total / len(frames)),
+                "sigma": sigma,
+                "mean_orbit_score_norm": float(orbit_score.norm(dim=-1).mean()),
+                **_score_alignment(grid.cpu().numpy(), scores, orbit.x, sigma),
+            }
+            magnitude = np.linalg.norm(scores, axis=-1).reshape(hip.shape)
+            heat = axis.contourf(hip, knee, magnitude, levels=22, cmap="viridis")
+            figure.colorbar(heat, ax=axis, shrink=0.8, label="Score norm")
+            cloud = frames.cpu().numpy() * skeleton.scale_deg + orbit.center_deg
+            axis.scatter(*cloud.T, s=1, alpha=0.075, color="white", rasterized=True)
+            _quiver(axis, hip, knee, scores, "white")
+            axis.plot(*_closed(orbit.q_deg).T, color="#ff9f42", lw=2.3, label="RHS mean")
+            axis.legend(loc="upper right", fontsize=8)
+            _label_plane(axis, speed)
+        figure.suptitle(f"Conditional score fields · σ = {sigma:.3g}")
+        _save_figure(figure, output_dir, "teacher_score_fields")
+        _report(
+            metrics,
+            {
+                "dsm_loss": "DSM loss",
+                "mean_orbit_score_norm": "Mean score norm on orbit",
+                "inward_alignment_rate": "Outside: inward fraction",
+                "outward_alignment_rate": "Hole: outward fraction",
+            },
+            output_dir,
+            "teacher",
+        )
     return metrics
 
 
@@ -193,7 +216,9 @@ def _stride_crossings(states: np.ndarray, sign: float) -> np.ndarray:
 
 
 @torch.no_grad()
-def _rollouts(student: EnergyShapedPHSStudent, data: GaitData, dt: float) -> tuple[Tensor, Tensor, Tensor]:
+def _rollouts(
+    student: EnergyShapedPHSStudent, data: GaitData, dt: float
+) -> tuple[Tensor, Tensor, Tensor]:
     """A reference seed and four off-orbit seeds per speed, in one batched RK4 integration."""
     speeds = student.skeleton.axes.new_tensor(data.speeds)
     gaits = (speeds >= 6).float()
@@ -203,21 +228,34 @@ def _rollouts(student: EnergyShapedPHSStudent, data: GaitData, dt: float) -> tup
     perturbed = student.skeleton.from_unit_circle(offsets)
     seeds = torch.cat((initial, perturbed.expand(len(speeds), -1, -1)), dim=1)
     trajectory = student.rollout_constant_batch(
-        seeds.flatten(0, 1), speeds.repeat_interleave(5), gaits.repeat_interleave(5),
-        dt=dt, steps=round(12.0 / dt),
+        seeds.flatten(0, 1),
+        speeds.repeat_interleave(5),
+        gaits.repeat_interleave(5),
+        dt=dt,
+        steps=round(12.0 / dt),
     )
     if not torch.isfinite(trajectory).all():
-        raise FloatingPointError("Nonfinite RK4 trajectory; check energy gradients and integration step.")
+        raise FloatingPointError(
+            "Nonfinite RK4 trajectory; check energy gradients and integration step."
+        )
     _, targets = student.prior(speeds, gaits)
-    return trajectory.reshape(len(trajectory), len(speeds), 5, 2), student.prior.cond_vector(speeds, gaits), targets
+    return (
+        trajectory.reshape(len(trajectory), len(speeds), 5, 2),
+        student.prior.cond_vector(speeds, gaits),
+        targets,
+    )
 
 
 def _student_metrics(
-    student: EnergyShapedPHSStudent, orbit: ReferenceOrbit, states: Tensor,
-    cond: Tensor, target: float, dt: float,
+    student: EnergyShapedPHSStudent,
+    orbit: ReferenceOrbit,
+    states: Tensor,
+    cond: Tensor,
+    target: float,
+    dt: float,
 ) -> tuple[dict, np.ndarray]:
     """Estimate lambda_perp = -gamma * time_mean(||grad E||²) over complete strides."""
-    steady = states[round(4.0 / dt):, 0]
+    steady = states[round(4.0 / dt) :, 0]
     crossings = _stride_crossings(steady.cpu().numpy(), student.skeleton.rotation_sign)
     measured = None
     floquet = None
@@ -226,14 +264,16 @@ def _student_metrics(
     if len(crossings) >= 2:
         duration = (crossings[-1] - crossings[0]) * dt
         measured = float((len(crossings) - 1) / duration)
-        complete = steady[round(crossings[0]):round(crossings[-1])]
+        complete = steady[round(crossings[0]) : round(crossings[-1])]
         _, gradient = student.energy_and_grad(complete, cond.expand_as(complete))
         grad_norm_sq = gradient.square().sum(dim=-1)
-        floquet = float((-student.gamma * grad_norm_sq / (grad_norm_sq + student.DAMPING_EPS)).mean())
-        stride = steady[round(crossings[-2]):round(crossings[-1])]
+        floquet = float(
+            (-student.gamma * grad_norm_sq / (grad_norm_sq + student.DAMPING_EPS)).mean()
+        )
+        stride = steady[round(crossings[-2]) : round(crossings[-1])]
         cycle = stride.cpu().numpy() * student.skeleton.scale_deg + orbit.center_deg
         chamfer = _chamfer_rmse(cycle, orbit.q_deg)
-    tail = states[-round(1.0 / dt):, 1:].reshape(-1, 2)
+    tail = states[-round(1.0 / dt) :, 1:].reshape(-1, 2)
     residual = (student.energy(tail, cond.expand_as(tail)) - 1.0).abs().reshape(-1, 4)
     worst = residual.amax(dim=0)
     gt_error = None if measured is None else 100 * abs(measured / orbit.frequency_hz - 1)
@@ -252,7 +292,9 @@ def _student_metrics(
     }, cycle
 
 
-def _plot_landscape(axis, figure: Figure, student: EnergyShapedPHSStudent, orbit: ReferenceOrbit, cond: Tensor) -> float:
+def _plot_landscape(
+    axis, figure: Figure, student: EnergyShapedPHSStudent, orbit: ReferenceOrbit, cond: Tensor
+) -> float:
     """Grid search plus local refinement; this is a diagnostic, not a global proof."""
     grid, hip, knee = _plane_grid(student.skeleton, orbit, 301)
     energies = []
@@ -263,9 +305,13 @@ def _plot_landscape(axis, figure: Figure, student: EnergyShapedPHSStudent, orbit
         gradients.append(gradient)
     field = torch.cat(energies).cpu().numpy().reshape(hip.shape)
     gradient = torch.cat(gradients)
-    shading = axis.contourf(hip, knee, field, levels=np.linspace(0.0, 5.0, 26), cmap="Blues", extend="both")
+    shading = axis.contourf(
+        hip, knee, field, levels=np.linspace(0.0, 5.0, 26), cmap="Blues", extend="both"
+    )
     figure.colorbar(shading, ax=axis, shrink=0.8, label="Energy")
-    axis.contour(hip, knee, field, levels=[0.25, 0.5, 1.5, 2, 3, 4], colors=INK, linewidths=0.5, alpha=0.5)
+    axis.contour(
+        hip, knee, field, levels=[0.25, 0.5, 1.5, 2, 3, 4], colors=INK, linewidths=0.5, alpha=0.5
+    )
     axis.contour(hip, knee, field, levels=[1.0], colors=ORANGE, linewidths=2.5)
     _quiver(axis, hip, knee, gradient.cpu().numpy(), INK)
     axis.plot(*orbit.center_deg, marker="+", color=INK, ms=9)
@@ -274,7 +320,9 @@ def _plot_landscape(axis, figure: Figure, student: EnergyShapedPHSStudent, orbit
     inside = student.skeleton.hamiltonian(grid).squeeze(-1) < core
     norms = gradient.norm(dim=-1).masked_fill(inside, torch.inf)
     candidates = grid[norms.topk(64, largest=False).indices]
-    offsets = grid.new_tensor([[horizontal, vertical] for horizontal in (-1, 0, 1) for vertical in (-1, 0, 1)])
+    offsets = grid.new_tensor(
+        [[horizontal, vertical] for horizontal in (-1, 0, 1) for vertical in (-1, 0, 1)]
+    )
     spacing = (grid[-1] - grid[0]) / (len(hip) - 1)
     for _ in range(9):
         spacing = spacing / 2
@@ -286,7 +334,9 @@ def _plot_landscape(axis, figure: Figure, student: EnergyShapedPHSStudent, orbit
     return float(norms.min())
 
 
-def _plot_orbits(axis, orbit: ReferenceOrbit, paths: np.ndarray, cycle: np.ndarray, metrics: dict) -> None:
+def _plot_orbits(
+    axis, orbit: ReferenceOrbit, paths: np.ndarray, cycle: np.ndarray, metrics: dict
+) -> None:
     for subject, points in enumerate(orbit.subject_cycles_deg):
         label = "Subject means" if subject == 0 else None
         axis.plot(*_closed(points).T, color="#788a9c", alpha=0.32, lw=0.9, label=label)
@@ -299,48 +349,71 @@ def _plot_orbits(axis, orbit: ReferenceOrbit, paths: np.ndarray, cycle: np.ndarr
     text = "No complete steady strides"
     if len(cycle):
         axis.plot(*_closed(cycle).T, color=BLUE, lw=2.6, label="SD-EPHS", zorder=4)
-        text = (f"RMSE {metrics['chamfer_rmse_deg']:.2f}°\n"
-                f"{metrics['cadence_measured_hz']:.3f} Hz · {metrics['cadence_error_pct']:.2f}% error\n"
-                f"λ⊥ {metrics['floquet_exponent_per_s']:.2f} /s")
-    axis.text(0.025, 0.025, text, transform=axis.transAxes, va="bottom", fontsize=8,
-              bbox={"facecolor": "white", "alpha": 0.9, "edgecolor": "none"})
+        text = (
+            f"RMSE {metrics['chamfer_rmse_deg']:.2f}°\n"
+            f"{metrics['cadence_measured_hz']:.3f} Hz · {metrics['cadence_error_pct']:.2f}% error\n"
+            f"λ⊥ {metrics['floquet_exponent_per_s']:.2f} /s"
+        )
+    axis.text(
+        0.025,
+        0.025,
+        text,
+        transform=axis.transAxes,
+        va="bottom",
+        fontsize=8,
+        bbox={"facecolor": "white", "alpha": 0.9, "edgecolor": "none"},
+    )
     axis.legend(loc="upper right", fontsize=7, ncol=2, framealpha=0.9)
     axis.margins(0.16)
 
 
 @torch.no_grad()
 def evaluate_and_plot_student(
-    student: EnergyShapedPHSStudent, data: GaitData, output_dir: Path, *, skip_video: bool = False,
+    student: EnergyShapedPHSStudent,
+    data: GaitData,
+    output_dir: Path,
+    *,
+    skip_video: bool = False,
 ) -> dict:
     """Compare steady rollouts to measured RHS orbits, then probe the learned field."""
-    output_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(output_dir)
     student.eval()
     dt = 1.0 / 240
     paths, conditions, targets = _rollouts(student, data, dt)
-    orbit_figure, orbit_axes = _panels(len(data.speeds))
-    energy_figure, energy_axes = _panels(len(data.speeds))
-    metrics = {}
-    for index, speed in enumerate(data.speeds):
-        orbit = data.ref_orbits[speed]
-        states = paths[:, index]
-        cond = conditions[index]
-        record, cycle = _student_metrics(student, orbit, states, cond, float(targets[index]), dt)
-        minimum = _plot_landscape(energy_axes[index], energy_figure, student, orbit, cond)
-        record["min_grad_norm_outside_core"] = minimum
-        record["near_critical_detected"] = minimum < 1e-3
-        metrics[speed] = record
-        trajectories = states[:, 1:].cpu().numpy() * student.skeleton.scale_deg + orbit.center_deg
-        _plot_orbits(orbit_axes[index], orbit, trajectories, cycle, record)
-        _label_plane(orbit_axes[index], speed)
-        _label_plane(energy_axes[index], speed)
-    energy_figure.suptitle("Learned energy · orange: E = 1 · arrows: gradient direction")
-    _save_figure(orbit_figure, output_dir, "student_orbits_vs_reference")
-    _save_figure(energy_figure, output_dir, "student_energy_landscapes")
-    _report(metrics, {
-        "chamfer_rmse_deg": "Chamfer RMSE (°)",
-        "cadence_error_pct": "Cadence error vs RHS (%)",
-        "floquet_exponent_per_s": "Transverse exponent (1/s)",
-    }, output_dir, "student")
+    with mpl.rc_context(PUB_STYLE):
+        orbit_figure, orbit_axes = _panels(len(data.speeds))
+        energy_figure, energy_axes = _panels(len(data.speeds))
+        metrics = {}
+        for index, speed in enumerate(data.speeds):
+            orbit = data.ref_orbits[speed]
+            states = paths[:, index]
+            cond = conditions[index]
+            record, cycle = _student_metrics(
+                student, orbit, states, cond, float(targets[index]), dt
+            )
+            minimum = _plot_landscape(energy_axes[index], energy_figure, student, orbit, cond)
+            record["min_grad_norm_outside_core"] = minimum
+            record["near_critical_detected"] = minimum < 1e-3
+            metrics[speed] = record
+            trajectories = (
+                states[:, 1:].cpu().numpy() * student.skeleton.scale_deg + orbit.center_deg
+            )
+            _plot_orbits(orbit_axes[index], orbit, trajectories, cycle, record)
+            _label_plane(orbit_axes[index], speed)
+            _label_plane(energy_axes[index], speed)
+        energy_figure.suptitle("Learned energy · orange: E = 1 · arrows: gradient direction")
+        _save_figure(orbit_figure, output_dir, "student_orbits_vs_reference")
+        _save_figure(energy_figure, output_dir, "student_energy_landscapes")
+        _report(
+            metrics,
+            {
+                "chamfer_rmse_deg": "Chamfer RMSE (°)",
+                "cadence_error_pct": "Cadence error vs RHS (%)",
+                "floquet_exponent_per_s": "Transverse exponent (1/s)",
+            },
+            output_dir,
+            "student",
+        )
     if not skip_video:
         _render_sweep(student, data, output_dir / "walk_to_run_sweep.mp4")
     return metrics
@@ -352,7 +425,7 @@ def _sweep_schedule(speeds: tuple[int, ...], sample_rate: int) -> tuple[np.ndarr
     time = np.arange(duration * sample_rate + 1) / sample_rate
     speed = np.full_like(time, float(speeds[0]))
     gait = np.full_like(time, float(speeds[0] >= 6))
-    for index, (start, end) in enumerate(zip(speeds, speeds[1:])):
+    for index, (start, end) in enumerate(itertools.pairwise(speeds)):
         fraction = np.clip((time - 3.0 - 2.0 * index) / 2.0, 0.0, 1.0)
         blend = fraction**2 * (3.0 - 2.0 * fraction)
         speed += (end - start) * blend
@@ -378,6 +451,8 @@ def _render_sweep(student: EnergyShapedPHSStudent, data: GaitData, path: Path) -
     if not np.isfinite(angles).all():
         raise FloatingPointError("Nonfinite schedule rollout; cannot render video.")
 
+    # Preserve the original video palette independently of static plot styles.
+    BLUE, ORANGE = "#1366a3", "#d45626"
     figure = Figure(figsize=(12.8, 7.2), dpi=100, facecolor="white")
     canvas = FigureCanvasAgg(figure)
     phase = figure.add_axes([0.065, 0.19, 0.385, 0.70])
@@ -392,30 +467,57 @@ def _render_sweep(student: EnergyShapedPHSStudent, data: GaitData, path: Path) -
     norm = Normalize(minimum, maximum)
     palette = colormaps["viridis"]
     for value, orbit in data.ref_orbits.items():
-        phase.plot(*_closed(orbit.q_deg).T, "--", lw=1.4, color=palette(norm(value)),
-                   alpha=0.85, label=f"RHS {value} km/h")
+        phase.plot(
+            *_closed(orbit.q_deg).T,
+            "--",
+            lw=1.4,
+            color=palette(norm(value)),
+            alpha=0.85,
+            label=f"RHS {value} km/h",
+        )
     phase.update_datalim(angles)
     phase.margins(x=0.15, y=0.24)
     phase.autoscale_view()
     phase.set_autoscale_on(False)
     phase.set_aspect("equal", adjustable="datalim")
-    phase.set(title="SD-EPHS · Hip–knee phase plane", xlabel="Left hip pitch (°)", ylabel="Left knee (°)")
+    phase.set(
+        title="SD-EPHS · Hip–knee phase plane", xlabel="Left hip pitch (°)", ylabel="Left knee (°)"
+    )
     phase.legend(loc="upper right", fontsize=8)
     trail = LineCollection([], cmap=palette, norm=norm, linewidth=3, zorder=4)
     phase.add_collection(trail, autolim=False)
-    figure.colorbar(trail, cax=cax, orientation="horizontal", ticks=list(data.speeds), label="Command (km/h)")
-    marker, = phase.plot([], [], "o", ms=8, mec="white", zorder=5)
-    hud = phase.text(0.025, 0.975, "", transform=phase.transAxes, va="top", family="monospace",
-                     fontsize=9, bbox={"facecolor": "white", "alpha": 0.92, "edgecolor": "none"})
+    figure.colorbar(
+        trail, cax=cax, orientation="horizontal", ticks=list(data.speeds), label="Command (km/h)"
+    )
+    (marker,) = phase.plot([], [], "o", ms=8, mec="white", zorder=5)
+    hud = phase.text(
+        0.025,
+        0.975,
+        "",
+        transform=phase.transAxes,
+        va="top",
+        family="monospace",
+        fontsize=9,
+        bbox={"facecolor": "white", "alpha": 0.92, "edgecolor": "none"},
+    )
 
-    hip_line, = wave.plot([], [], color=BLUE, lw=1.9, label="Hip")
-    knee_line, = wave.plot([], [], color=ORANGE, lw=1.9, label="Knee")
-    wave.set(title="Joint angles", ylabel="Angle (°)", xlim=(0, time[-1]),
-             ylim=(angles.min() - 6, angles.max() + 6))
+    (hip_line,) = wave.plot([], [], color=BLUE, lw=1.9, label="Hip")
+    (knee_line,) = wave.plot([], [], color=ORANGE, lw=1.9, label="Knee")
+    wave.set(
+        title="Joint angles",
+        ylabel="Angle (°)",
+        xlim=(0, time[-1]),
+        ylim=(angles.min() - 6, angles.max() + 6),
+    )
     wave.legend(loc="upper right", ncol=2)
     command.plot(time, speed, color=BLUE, lw=2)
-    command.set(title="Command schedule", xlim=(0, time[-1]), ylim=(minimum - 0.3, maximum + 0.3),
-                xlabel="Time (s)", yticks=list(data.speeds))
+    command.set(
+        title="Command schedule",
+        xlim=(0, time[-1]),
+        ylim=(minimum - 0.3, maximum + 0.3),
+        xlabel="Time (s)",
+        yticks=list(data.speeds),
+    )
     command.set_ylabel("Speed (km/h)", color=BLUE)
     mode.plot(time, gait, color=ORANGE, lw=1.8, ls="--")
     mode.set(ylim=(-0.12, 1.12), yticks=[0, 1], yticklabels=["Walk", "Run"])
@@ -425,8 +527,13 @@ def _render_sweep(student: EnergyShapedPHSStudent, data: GaitData, path: Path) -
         axis.grid(alpha=0.16)
     segments = np.stack((angles[:-1], angles[1:]), axis=1)
     writer = imageio_ffmpeg.write_frames(
-        str(path), canvas.get_width_height(), fps=fps, codec="libx264",
-        pix_fmt_in="rgb24", pix_fmt_out="yuv420p", macro_block_size=16,
+        str(path),
+        canvas.get_width_height(),
+        fps=fps,
+        codec="libx264",
+        pix_fmt_in="rgb24",
+        pix_fmt_out="yuv420p",
+        macro_block_size=16,
     )
     writer.send(None)
     try:
@@ -434,14 +541,17 @@ def _render_sweep(student: EnergyShapedPHSStudent, data: GaitData, path: Path) -
             start = max(0, index - 2 * sample_rate)
             trail.set_segments(segments[start:index])
             trail.set_array(speed[start:index])
-            marker.set_data(angles[index:index + 1, 0], angles[index:index + 1, 1])
+            marker.set_data(angles[index : index + 1, 0], angles[index : index + 1, 1])
             marker.set_color(palette(norm(speed[index])))
             label = "Walk" if gait[index] < 0.001 else "Run"
             if 0.001 <= gait[index] <= 0.999:
                 label = f"Blend {gait[index]:.2f}"
-            hud.set_text(f"t {time[index]:5.2f} s\nv {speed[index]:5.2f} km/h\n{label}\nf {frequency[index]:5.2f} Hz")
-            hip_line.set_data(time[:index + 1], angles[:index + 1, 0])
-            knee_line.set_data(time[:index + 1], angles[:index + 1, 1])
+            hud.set_text(
+                f"t {time[index]:5.2f} s\nv {speed[index]:5.2f} "
+                f"km/h\n{label}\nf {frequency[index]:5.2f} Hz"
+            )
+            hip_line.set_data(time[: index + 1], angles[: index + 1, 0])
+            knee_line.set_data(time[: index + 1], angles[: index + 1, 1])
             for cursor in cursors:
                 cursor.set_xdata([time[index], time[index]])
             canvas.draw()

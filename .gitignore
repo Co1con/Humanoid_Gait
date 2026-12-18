@@ -58,5 +58,4 @@ desktop.ini
 # ==============================================================================
 # Third-Party Training Frameworks (cloned separately; pinned commits documented)
 # ==============================================================================
-src/training/supermimic/
-src/training/mjlab_research/
+src/training/IsaacLab/

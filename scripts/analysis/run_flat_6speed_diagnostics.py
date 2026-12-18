@@ -48,11 +48,12 @@ from src.analysis.plots_periodicity import (
 )
 from src.analysis.plotting_core import FLAT_SPEEDS, ORDERED_JOINTS
 from src.config import (
+    ANALYSIS_OUTPUT_DIR,
     LEG_JOINTS,
-    OUTPUTS_DIR,
     PROCESSED_DATA_DIR,
     RAW_DATA_DIR,
     discover_locomotion_trials,
+    ensure_dir,
     write_dict_csv,
 )
 from src.preprocess.loader import FloatArray
@@ -75,10 +76,12 @@ def _avg_lr(values_12: FloatArray) -> FloatArray:
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run flat-ground 6-speed P2 diagnostic analysis & plotting.")
+    parser = argparse.ArgumentParser(
+        description="Run flat-ground 6-speed P2 diagnostic analysis & plotting."
+    )
     parser.add_argument("--processed-root", type=Path, default=PROCESSED_DATA_DIR)
     parser.add_argument("--raw-root", type=Path, default=RAW_DATA_DIR)
-    parser.add_argument("--output-root", type=Path, default=OUTPUTS_DIR / "analysis" / "flat_6speed")
+    parser.add_argument("--output-root", type=Path, default=ANALYSIS_OUTPUT_DIR / "flat_6speed")
     parser.add_argument(
         "--force",
         action="store_true",
@@ -100,8 +103,9 @@ def _detect_missing_topics(out_root: Path, force: bool) -> set[str]:
 
 
 def main() -> None:
+    """Generate the requested flat-ground diagnostic topics."""
     args = _parse_args()
-    out_root: Path = args.output_root
+    out_root = ensure_dir(args.output_root)
     topic_dirs = {name: out_root / name for name in TOPIC_NAMES}
 
     targets = _detect_missing_topics(out_root, force=args.force)
@@ -118,12 +122,17 @@ def main() -> None:
     all_trials = discover_locomotion_trials(args.raw_root, exclude_corrupted=True)
     flat_trials = [t for t in all_trials if t.grade == 0 and t.speed_kph in FLAT_SPEEDS]
     if not flat_trials:
-        raise RuntimeError(f"No flat-ground (speeds={FLAT_SPEEDS}) trials found under {args.processed_root}")
+        raise RuntimeError(
+            f"No flat-ground (speeds={FLAT_SPEEDS}) trials found under {args.processed_root}"
+        )
 
     subjects = sorted({t.subject for t in flat_trials})
     print(f"[P2 Flat 6-Speed] Loading {len(flat_trials)} trials across {len(subjects)} subjects...")
 
-    need_per_trial = bool(targets & {"01_overview", "02_her", "03_orbital_coherence", "04_symmetry_bas", "05_cmc", "06_dp"})
+    need_per_trial = bool(
+        targets
+        & {"01_overview", "02_her", "03_orbital_coherence", "04_symmetry_bas", "05_cmc", "06_dp"}
+    )
     need_between_cmc = bool(targets & {"01_overview", "05_cmc"})
     need_dp = "06_dp" in targets
     need_pca = "07_pca" in targets
@@ -149,7 +158,9 @@ def main() -> None:
         freq_by_key[key] = float(tc.stride_freq_hz)
 
         if need_embedding and trial.mat_path.exists():
-            raw_hip_knee_by_speed[trial.speed_kph][trial.subject] = load_raw_hip_knee_cycle_mean(trial.mat_path)
+            raw_hip_knee_by_speed[trial.speed_kph][trial.subject] = load_raw_hip_knee_cycle_mean(
+                trial.mat_path
+            )
 
         if not need_per_trial:
             continue
@@ -188,7 +199,9 @@ def main() -> None:
             for pair_name, dp_val in crp_dp.items():
                 row[f"crp_dp_{pair_name}"] = float(dp_val)
         if need_dp:
-            mean_crp_by_speed[trial.speed_kph].append(compute_mean_crp_curve(tc.cycles_hilbert_phase))
+            mean_crp_by_speed[trial.speed_kph].append(
+                compute_mean_crp_curve(tc.cycles_hilbert_phase)
+            )
         per_trial_rows.append(row)
 
     between_cmc_by_speed: dict[int, dict[str, tuple[float, float]]] = {}
@@ -199,7 +212,9 @@ def main() -> None:
 
     if need_between_cmc or need_dp:
         for sp in FLAT_SPEEDS:
-            sp_subjs = sorted(s for (s, speed, grade) in mean_q_by_key if speed == sp and grade == 0)
+            sp_subjs = sorted(
+                s for (s, speed, grade) in mean_q_by_key if speed == sp and grade == 0
+            )
             if need_between_cmc and len(sp_subjs) >= 2:
                 stacked = np.stack([mean_q_by_key[(s, sp, 0)] for s in sp_subjs], axis=0)
                 b_std = _avg_lr(compute_cmc(stacked, remove_offset=False))
@@ -233,7 +248,9 @@ def main() -> None:
                 between_dp_rows.append(row_dp)
 
     if "01_overview" in targets:
-        write_dict_csv(topic_dirs["01_overview"] / "tables" / "per_trial_flat_6speed.csv", per_trial_rows)
+        write_dict_csv(
+            topic_dirs["01_overview"] / "tables" / "per_trial_flat_6speed.csv", per_trial_rows
+        )
         plot_overview_scorecard(
             per_trial_rows, between_cmc_by_speed, loo_cmc_rows, subjects, topic_dirs["01_overview"]
         )
@@ -243,17 +260,28 @@ def main() -> None:
 
     if "03_orbital_coherence" in targets:
         plot_orbital_coherence_diagnostics(
-            per_trial_rows, mean_q_by_key, mean_dq_by_key, subjects, topic_dirs["03_orbital_coherence"]
+            per_trial_rows,
+            mean_q_by_key,
+            mean_dq_by_key,
+            subjects,
+            topic_dirs["03_orbital_coherence"],
         )
 
     if "04_symmetry_bas" in targets:
         plot_symmetry_diagnostics(per_trial_rows, subjects, topic_dirs["04_symmetry_bas"])
 
     if "05_cmc" in targets:
-        write_dict_csv(topic_dirs["05_cmc"] / "tables" / "between_cmc_by_speed.csv", between_cmc_rows)
+        write_dict_csv(
+            topic_dirs["05_cmc"] / "tables" / "between_cmc_by_speed.csv", between_cmc_rows
+        )
         write_dict_csv(topic_dirs["05_cmc"] / "tables" / "loo_cmc_per_subject.csv", loo_cmc_rows)
         plot_cmc_diagnostics(
-            per_trial_rows, between_cmc_by_speed, loo_cmc_rows, mean_q_by_key, subjects, topic_dirs["05_cmc"]
+            per_trial_rows,
+            between_cmc_by_speed,
+            loo_cmc_rows,
+            mean_q_by_key,
+            subjects,
+            topic_dirs["05_cmc"],
         )
 
     if need_dp:
@@ -262,21 +290,36 @@ def main() -> None:
 
     if need_pca:
         pca_results = evaluate_pca_flat_6speed(mean_q_by_key, speeds=FLAT_SPEEDS)
-        hip_knee_geom = evaluate_hip_knee_geometry_flat_6speed(mean_q_by_key, freq_by_key, speeds=FLAT_SPEEDS)
-        write_dict_csv(topic_dirs["07_pca"] / "tables" / "pca_per_subject_and_loo.csv", pca_results["per_subject_rows"])
-        write_dict_csv(
-            topic_dirs["07_pca"] / "tables" / "hip_knee_pca_per_subject.csv", hip_knee_geom["per_subject_rows"]
+        hip_knee_geom = evaluate_hip_knee_geometry_flat_6speed(
+            mean_q_by_key, freq_by_key, speeds=FLAT_SPEEDS
         )
-        write_dict_csv(topic_dirs["07_pca"] / "tables" / "hip_knee_pca_summary.csv", hip_knee_geom["summary_rows"])
-        plot_pca_diagnostics(pca_results, subjects, topic_dirs["07_pca"], hip_knee_geom=hip_knee_geom)
+        write_dict_csv(
+            topic_dirs["07_pca"] / "tables" / "pca_per_subject_and_loo.csv",
+            pca_results["per_subject_rows"],
+        )
+        write_dict_csv(
+            topic_dirs["07_pca"] / "tables" / "hip_knee_pca_per_subject.csv",
+            hip_knee_geom["per_subject_rows"],
+        )
+        write_dict_csv(
+            topic_dirs["07_pca"] / "tables" / "hip_knee_pca_summary.csv",
+            hip_knee_geom["summary_rows"],
+        )
+        plot_pca_diagnostics(
+            pca_results, subjects, topic_dirs["07_pca"], hip_knee_geom=hip_knee_geom
+        )
 
     if need_embedding:
         embedding_rows = compute_phase_space_embedding_health(mean_q_by_key, mean_dq_by_key)
         write_dict_csv(
-            topic_dirs["08_embedding_and_transfer"] / "tables" / "embedding_health_6speed.csv", embedding_rows
+            topic_dirs["08_embedding_and_transfer"] / "tables" / "embedding_health_6speed.csv",
+            embedding_rows,
         )
         plot_embedding_and_transfer_diagnostics(
-            embedding_rows, raw_hip_knee_by_speed, mean_q_by_key, topic_dirs["08_embedding_and_transfer"]
+            embedding_rows,
+            raw_hip_knee_by_speed,
+            mean_q_by_key,
+            topic_dirs["08_embedding_and_transfer"],
         )
 
     print(f"[P2 Flat 6-Speed] Done! Joint order: {', '.join(ORDERED_JOINTS)}")

@@ -13,10 +13,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 from matplotlib import colormaps
@@ -25,16 +25,17 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
 
+# Direct execution requires the project root on sys.path.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import OUTPUTS_DIR
+from src.config import MODELING_OUTPUT_DIR, ensure_dir, write_json
 from src.modeling.sd_ephs import ConditionPriorParams, EllipseParams
 from src.modeling.sd_ephs.data import load_gait_data
-from src.modeling.sd_ephs.eval_viz import BLUE, ORANGE
 from src.modeling.sd_ephs.model import EnergyShapedPHSStudent
 from src.modeling.sd_ephs.train_utils import load_checkpoint, restore_model
+from src.plotting import BLUE, ORANGE, PUB_STYLE, TEAL, save_figure
 
 
 def _smoothstep(u: np.ndarray) -> np.ndarray:
@@ -49,7 +50,7 @@ def _piecewise_schedule(
     """Build smooth (time_s, speed_kph, gait_code) from (duration_s, v0, v1, g0, g1) segments."""
     v_parts, g_parts = [], []
     for dur, v0, v1, g0, g1 in segments:
-        n = max(2, int(round(dur / dt)))
+        n = max(2, round(dur / dt))
         s = _smoothstep(np.linspace(0.0, 1.0, n, endpoint=False))
         v_parts.append(v0 + (v1 - v0) * s)
         g_parts.append(g0 + (g1 - g0) * s)
@@ -136,7 +137,9 @@ def run_scenario(
     g_t = torch.as_tensor(gaits, device=device, dtype=torch.float32)
 
     # Start slightly off-orbit on the major axis so initial convergence is also verified
-    x0 = student.skeleton.from_unit_circle(torch.tensor([[1.15, 0.0]], device=device, dtype=torch.float32))[0]
+    x0 = student.skeleton.from_unit_circle(
+        torch.tensor([[1.15, 0.0]], device=device, dtype=torch.float32)
+    )[0]
     x_traj = student.rollout_schedule(x0, v_t, g_t, dt=dt)  # (T, 2)
     centers, freqs = student.prior(v_t, g_t)
     q_deg = (centers + student.skeleton.scale_deg * x_traj).cpu().numpy()
@@ -146,7 +149,7 @@ def run_scenario(
     e_err = np.abs(energy - 1.0)
 
     # Measure local cadence via hip pitch peak-to-peak or zero crossings
-    steady_e = e_err[int(round(1.0 / dt)) :]
+    steady_e = e_err[round(1.0 / dt) :]
     return {
         "time_s": times,
         "speed_kph": speeds,
@@ -156,9 +159,18 @@ def run_scenario(
         "energy_err": e_err,
         "summary": {
             "speed_range_kph": [round(float(speeds.min()), 2), round(float(speeds.max()), 2)],
-            "freq_range_hz": [round(float(freqs.min().item()), 3), round(float(freqs.max().item()), 3)],
-            "hip_range_deg": [round(float(q_deg[:, 0].min()), 2), round(float(q_deg[:, 0].max()), 2)],
-            "knee_range_deg": [round(float(q_deg[:, 1].min()), 2), round(float(q_deg[:, 1].max()), 2)],
+            "freq_range_hz": [
+                round(float(freqs.min().item()), 3),
+                round(float(freqs.max().item()), 3),
+            ],
+            "hip_range_deg": [
+                round(float(q_deg[:, 0].min()), 2),
+                round(float(q_deg[:, 0].max()), 2),
+            ],
+            "knee_range_deg": [
+                round(float(q_deg[:, 1].min()), 2),
+                round(float(q_deg[:, 1].max()), 2),
+            ],
             "mean_abs_energy_err_after_1s": round(float(np.mean(steady_e)), 5),
             "max_abs_energy_err_after_1s": round(float(np.max(steady_e)), 5),
             "all_finite": bool(np.isfinite(q_deg).all()),
@@ -173,79 +185,110 @@ def plot_overview(
     ref_run: np.ndarray | None,
     output_dir: Path,
 ) -> Path:
-    """Plot 4x3 overview: Phase portrait (left), Hip/Knee waveforms (mid), Speed/Gait/Energy (right)."""
-    fig = Figure(figsize=(16.5, 4.1 * len(scenarios)), layout="constrained")
-    cmap = colormaps["viridis"]
+    """Plot phase portraits, joint waveforms, commands, and energy errors."""
+    with mpl.rc_context(PUB_STYLE):
+        fig = Figure(figsize=(16.5, 4.1 * len(scenarios)), layout="constrained")
+        cmap = colormaps["viridis"]
 
-    for row, (sc, res) in enumerate(zip(scenarios, results)):
-        t = res["time_s"]
-        v = res["speed_kph"]
-        g = res["gait_code"]
-        q = res["q_deg"]
-        e_err = res["energy_err"]
+        for row, (sc, res) in enumerate(zip(scenarios, results)):
+            t = res["time_s"]
+            v = res["speed_kph"]
+            g = res["gait_code"]
+            q = res["q_deg"]
+            e_err = res["energy_err"]
 
-        # Col 1: Phase portrait colored by speed
-        ax1 = fig.add_subplot(len(scenarios), 3, 3 * row + 1)
-        if ref_walk is not None:
-            ax1.plot(np.append(ref_walk[:, 0], ref_walk[0, 0]), np.append(ref_walk[:, 1], ref_walk[0, 1]),
-                     "--", color="#6BAED6", lw=1.2, alpha=0.6, label="Walk 4 ref")
-        if ref_run is not None:
-            ax1.plot(np.append(ref_run[:, 0], ref_run[0, 0]), np.append(ref_run[:, 1], ref_run[0, 1]),
-                     "--", color="#FDAE6B", lw=1.2, alpha=0.6, label="Run 7 ref")
+            # Col 1: Phase portrait colored by speed
+            ax1 = fig.add_subplot(len(scenarios), 3, 3 * row + 1)
+            if ref_walk is not None:
+                ax1.plot(
+                    np.append(ref_walk[:, 0], ref_walk[0, 0]),
+                    np.append(ref_walk[:, 1], ref_walk[0, 1]),
+                    "--",
+                    color="#6BAED6",
+                    lw=1.2,
+                    alpha=0.6,
+                    label="Walk 4 ref",
+                )
+            if ref_run is not None:
+                ax1.plot(
+                    np.append(ref_run[:, 0], ref_run[0, 0]),
+                    np.append(ref_run[:, 1], ref_run[0, 1]),
+                    "--",
+                    color="#FDAE6B",
+                    lw=1.2,
+                    alpha=0.6,
+                    label="Run 7 ref",
+                )
 
-        pts = q[::2].reshape(-1, 1, 2)
-        segs = np.concatenate([pts[:-1], pts[1:]], axis=1)
-        v_min, v_max = float(v.min()), float(v.max())
-        norm = Normalize(v_min, v_max if v_max > v_min + 1e-3 else v_min + 1.0)
-        lc = LineCollection(segs, cmap=cmap, norm=norm, linewidths=1.8)
-        lc.set_array(v[::2][:-1])
-        ax1.add_collection(lc)
-        ax1.autoscale()
-        ax1.set_title(sc["title"], fontsize=10, fontweight="bold")
-        ax1.set_xlabel("Left hip pitch (°)")
-        ax1.set_ylabel("Left knee (°)")
-        ax1.grid(alpha=0.22)
-        if row == 0:
-            ax1.legend(loc="upper right", fontsize=8, frameon=True, facecolor="white", framealpha=0.85, edgecolor="none")
-        fig.colorbar(lc, ax=ax1, fraction=0.046, pad=0.03, label="Speed (km/h)")
+            pts = q[::2].reshape(-1, 1, 2)
+            segs = np.concatenate([pts[:-1], pts[1:]], axis=1)
+            v_min, v_max = float(v.min()), float(v.max())
+            norm = Normalize(v_min, v_max if v_max > v_min + 1e-3 else v_min + 1.0)
+            lc = LineCollection(segs, cmap=cmap, norm=norm, linewidths=1.8)
+            lc.set_array(v[::2][:-1])
+            ax1.add_collection(lc)
+            ax1.autoscale()
+            ax1.set_title(sc["title"], fontsize=10, fontweight="bold")
+            ax1.set_xlabel("Left hip pitch (°)")
+            ax1.set_ylabel("Left knee (°)")
+            ax1.grid(alpha=0.22)
+            if row == 0:
+                ax1.legend(
+                    loc="upper right",
+                    fontsize=8,
+                    frameon=True,
+                    facecolor="white",
+                    framealpha=0.85,
+                    edgecolor="none",
+                )
+            fig.colorbar(lc, ax=ax1, fraction=0.046, pad=0.03, label="Speed (km/h)")
 
-        # Col 2: Time-domain hip & knee waveforms
-        ax2 = fig.add_subplot(len(scenarios), 3, 3 * row + 2)
-        ax2.plot(t, q[:, 0], color=BLUE, lw=1.6, label="Hip pitch (°)")
-        ax2.plot(t, q[:, 1], color=ORANGE, lw=1.6, label="Knee pitch (°)")
-        ax2.set_title("Time-Domain Joint Angles", fontsize=10)
-        ax2.set_xlabel("Time (s)")
-        ax2.set_ylabel("Angle (°)")
-        ax2.set_xlim(0.0, float(t[-1]))
-        ax2.grid(alpha=0.22)
-        if row == 0:
-            ax2.legend(loc="upper right", fontsize=8.5, frameon=False)
+            # Col 2: Time-domain hip & knee waveforms
+            ax2 = fig.add_subplot(len(scenarios), 3, 3 * row + 2)
+            ax2.plot(t, q[:, 0], color=BLUE, lw=1.6, label="Hip pitch (°)")
+            ax2.plot(t, q[:, 1], color=ORANGE, lw=1.6, label="Knee pitch (°)")
+            ax2.set_title("Time-Domain Joint Angles", fontsize=10)
+            ax2.set_xlabel("Time (s)")
+            ax2.set_ylabel("Angle (°)")
+            ax2.set_xlim(0.0, float(t[-1]))
+            ax2.grid(alpha=0.22)
+            if row == 0:
+                ax2.legend(loc="upper right", fontsize=8.5, frameon=False)
 
-        # Col 3: Commanded speed, gait mode & energy tracking residual
-        ax3 = fig.add_subplot(len(scenarios), 3, 3 * row + 3)
-        ax3.plot(t, v, color="#2CA02C", lw=1.8, label="Speed (km/h)")
-        ax3.set_ylabel("Speed (km/h)", color="#2CA02C")
-        ax3.set_xlabel("Time (s)")
-        ax3.set_xlim(0.0, float(t[-1]))
-        ax3.set_ylim(0.8, 10.5)
-        ax3.grid(alpha=0.22)
-        ax3_r = ax3.twinx()
-        ax3_r.plot(t, g, color="#9467BD", lw=1.6, linestyle="--", label="Gait g (0=W,1=R)")
-        ax3_r.plot(t, e_err, color="#D62728", lw=1.1, alpha=0.75, label="|E - 1|")
-        ax3_r.set_ylabel("Gait g / |E - 1|", color="#9467BD")
-        ax3_r.set_ylim(-0.05, 1.18)
-        ax3.set_title(
-            f"Command & Stability (max |E-1|={res['summary']['max_abs_energy_err_after_1s']:.4f})",
-            fontsize=10,
-        )
-        if row == 0:
-            h1, l1 = ax3.get_legend_handles_labels()
-            h2, l2 = ax3_r.get_legend_handles_labels()
-            ax3.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=8, frameon=True, facecolor="white", framealpha=0.85, edgecolor="none")
+            # Col 3: Commanded speed, gait mode & energy tracking residual
+            ax3 = fig.add_subplot(len(scenarios), 3, 3 * row + 3)
+            ax3.plot(t, v, color=TEAL, lw=1.8, label="Speed (km/h)")
+            ax3.set_ylabel("Speed (km/h)", color=TEAL)
+            ax3.set_xlabel("Time (s)")
+            ax3.set_xlim(0.0, float(t[-1]))
+            ax3.set_ylim(0.8, 10.5)
+            ax3.grid(alpha=0.22)
+            ax3_r = ax3.twinx()
+            ax3_r.plot(t, g, color="#9467BD", lw=1.6, linestyle="--", label="Gait g (0=W,1=R)")
+            ax3_r.plot(t, e_err, color="#D62728", lw=1.1, alpha=0.75, label="|E - 1|")
+            ax3_r.set_ylabel("Gait g / |E - 1|", color="#9467BD")
+            ax3_r.set_ylim(-0.05, 1.18)
+            ax3.set_title(
+                "Command & Stability (max "
+                f"|E-1|={res['summary']['max_abs_energy_err_after_1s']:.4f})",
+                fontsize=10,
+            )
+            if row == 0:
+                h1, l1 = ax3.get_legend_handles_labels()
+                h2, l2 = ax3_r.get_legend_handles_labels()
+                ax3.legend(
+                    h1 + h2,
+                    l1 + l2,
+                    loc="upper left",
+                    fontsize=8,
+                    frameon=True,
+                    facecolor="white",
+                    framealpha=0.85,
+                    edgecolor="none",
+                )
 
-    out_png = output_dir / "special_trajectories_overview.png"
-    fig.savefig(out_png, dpi=220, bbox_inches="tight")
-    fig.savefig(output_dir / "special_trajectories_overview.svg", bbox_inches="tight")
+        out_png = output_dir / "special_trajectories_overview.png"
+        save_figure(fig, out_png.with_suffix(""))
     return out_png
 
 
@@ -257,8 +300,9 @@ def save_compound_video(
     fps: int = 30,
 ) -> Path:
     """Record H.264 MP4 animation of the compound extrapolation mission (S4)."""
-    import imageio_ffmpeg
     import subprocess
+
+    import imageio_ffmpeg
 
     t = res["time_s"]
     v = res["speed_kph"]
@@ -266,11 +310,13 @@ def save_compound_video(
     f_arr = res["freq_hz"]
     q = res["q_deg"]
     dt = float(t[1] - t[0])
-    stride = max(1, int(round(1.0 / (dt * fps))))
+    stride = max(1, round(1.0 / (dt * fps)))
     frame_idx = list(range(1, len(t), stride))
     if frame_idx[-1] != len(t) - 1:
         frame_idx.append(len(t) - 1)
 
+    # Preserve the original video palette independently of static plot styles.
+    BLUE, ORANGE = "#1366a3", "#d45626"
     fig = Figure(figsize=(12.2, 5.8), dpi=120)
     canvas = FigureCanvasAgg(fig)
     fig.subplots_adjust(left=0.065, right=0.93, top=0.91, bottom=0.11)
@@ -281,27 +327,48 @@ def save_compound_video(
     ax_c = fig.add_subplot(gs[1, 2])
 
     if ref_walk is not None:
-        ax_p.plot(np.append(ref_walk[:, 0], ref_walk[0, 0]), np.append(ref_walk[:, 1], ref_walk[0, 1]),
-                  "--", color="#6BAED6", lw=1.2, alpha=0.55, label="Walk 4 ref")
+        ax_p.plot(
+            np.append(ref_walk[:, 0], ref_walk[0, 0]),
+            np.append(ref_walk[:, 1], ref_walk[0, 1]),
+            "--",
+            color="#6BAED6",
+            lw=1.2,
+            alpha=0.55,
+            label="Walk 4 ref",
+        )
     if ref_run is not None:
-        ax_p.plot(np.append(ref_run[:, 0], ref_run[0, 0]), np.append(ref_run[:, 1], ref_run[0, 1]),
-                  "--", color="#FDAE6B", lw=1.2, alpha=0.55, label="Run 7 ref")
+        ax_p.plot(
+            np.append(ref_run[:, 0], ref_run[0, 0]),
+            np.append(ref_run[:, 1], ref_run[0, 1]),
+            "--",
+            color="#FDAE6B",
+            lw=1.2,
+            alpha=0.55,
+            label="Run 7 ref",
+        )
 
     norm = Normalize(float(v.min()), float(v.max()))
     cmap = colormaps["viridis"]
     lc = LineCollection([], cmap=cmap, norm=norm, linewidths=2.3, zorder=5)
     ax_p.add_collection(lc)
-    head, = ax_p.plot([], [], "o", color="#D62728", markersize=7.5, zorder=8)
+    (head,) = ax_p.plot([], [], "o", color="#D62728", markersize=7.5, zorder=8)
     ax_p.set_xlim(float(q[:, 0].min()) - 6, float(q[:, 0].max()) + 6)
     ax_p.set_ylim(float(q[:, 1].min()) - 6, float(q[:, 1].max()) + 8)
     ax_p.set_xlabel("Left hip pitch (°)")
     ax_p.set_ylabel("Left knee (°)")
     ax_p.set_title("SD-EPHS Extrapolation & Bidirectional Switch Mission")
-    ax_p.legend(loc="upper right", fontsize=8.5, frameon=True, facecolor="white", framealpha=0.85, edgecolor="none")
+    ax_p.legend(
+        loc="upper right",
+        fontsize=8.5,
+        frameon=True,
+        facecolor="white",
+        framealpha=0.85,
+        edgecolor="none",
+    )
     ax_p.grid(alpha=0.22)
 
     sm = colormaps["viridis"]
-    import matplotlib.cm as cm
+    from matplotlib import cm
 
     mappable = cm.ScalarMappable(norm=norm, cmap=sm)
     mappable.set_array(np.array([v.min(), v.max()]))
@@ -309,14 +376,25 @@ def save_compound_video(
     cbar.set_label("Speed (km/h)")
 
     hud = ax_p.text(
-        0.03, 0.96, "", transform=ax_p.transAxes, va="top", ha="left", fontsize=9,
+        0.03,
+        0.96,
+        "",
+        transform=ax_p.transAxes,
+        va="top",
+        ha="left",
+        fontsize=9,
         family="DejaVu Sans Mono",
-        bbox={"boxstyle": "round,pad=0.35", "facecolor": "white", "alpha": 0.9, "edgecolor": "#CCCCCC"},
+        bbox={
+            "boxstyle": "round,pad=0.35",
+            "facecolor": "white",
+            "alpha": 0.9,
+            "edgecolor": "#CCCCCC",
+        },
         zorder=9,
     )
 
-    hip_l, = ax_w.plot([], [], color=BLUE, lw=1.8, label="Hip pitch (°)")
-    knee_l, = ax_w.plot([], [], color=ORANGE, lw=1.8, label="Knee pitch (°)")
+    (hip_l,) = ax_w.plot([], [], color=BLUE, lw=1.8, label="Hip pitch (°)")
+    (knee_l,) = ax_w.plot([], [], color=ORANGE, lw=1.8, label="Knee pitch (°)")
     ax_w.set_xlim(0.0, float(t[-1]))
     ax_w.set_ylim(float(q.min()) - 6, float(q.max()) + 8)
     ax_w.set_ylabel("Angle (°)")
@@ -341,13 +419,30 @@ def save_compound_video(
     width, height = canvas.get_width_height()
     out_mp4 = output_dir / "special_compound_sweep.mp4"
     cmd = [
-        imageio_ffmpeg.get_ffmpeg_exe(), "-y",
-        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgba",
-        "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", str(out_mp4),
+        imageio_ffmpeg.get_ffmpeg_exe(),
+        "-y",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-s",
+        f"{width}x{height}",
+        "-r",
+        str(fps),
+        "-i",
+        "-",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        "18",
+        str(out_mp4),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    trail_n = int(round(2.6 / dt))
+    trail_n = round(2.6 / dt)
     assert proc.stdin is not None
     try:
         for idx in frame_idx:
@@ -377,7 +472,9 @@ def save_compound_video(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--run-name", default="flat_all_speed_w2r")
     parser.add_argument("--gamma", type=float, default=10.0)
     parser.add_argument("--skip-video", action="store_true")
@@ -387,17 +484,19 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    run_dir = OUTPUTS_DIR / "modeling" / "sd_ephs" / args.run_name
+    run_dir = MODELING_OUTPUT_DIR / "sd_ephs" / args.run_name
     ckpt_path = run_dir / "student_checkpoint.pt"
     out_dir = run_dir / "sim_special_trajectories"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(out_dir)
 
     checkpoint = load_checkpoint(ckpt_path, "student")
     metadata = checkpoint["metadata"]
     student = restore_model(checkpoint, args.device)
     assert isinstance(student, EnergyShapedPHSStudent)
     student.gamma = float(args.gamma)
-    student.prior.allow_extrapolation = True  # Extrapolate physical center & cadence; keep neural cond clamped
+    student.prior.allow_extrapolation = (
+        True  # Extrapolate physical center & cadence; keep neural cond clamped
+    )
 
     data = load_gait_data(
         tuple(metadata["speeds"]),
@@ -418,9 +517,7 @@ def main() -> None:
         metrics_out[sc["id"]] = res["summary"]
         print(f"[{sc['id']}] {res['summary']}")
 
-    (out_dir / "special_trajectories_metrics.json").write_text(
-        json.dumps(metrics_out, indent=2) + "\n", encoding="utf-8"
-    )
+    write_json(out_dir / "special_trajectories_metrics.json", metrics_out)
     fig_path = plot_overview(scenarios, results, ref_walk, ref_run, out_dir)
     print(f"Saved overview figure: {fig_path}")
 

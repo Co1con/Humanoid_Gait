@@ -1,17 +1,27 @@
 """Shared paths, locomotion groups, trial discovery, and CSV utilities."""
 
+from __future__ import annotations
+
 import csv
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ASSETS_DIR = PROJECT_ROOT / "assets"
+G1_XML_PATH = ASSETS_DIR / "unitree_g1" / "g1.xml"
 RAW_DATA_DIR = PROJECT_ROOT / "dataset" / "raw"
 INTERIM_DATA_DIR = PROJECT_ROOT / "dataset" / "interim"
 PROCESSED_DATA_DIR = PROJECT_ROOT / "dataset" / "processed"
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
 
+PREPROCESS_OUTPUT_DIR = OUTPUTS_DIR / "preprocess"
+ANALYSIS_OUTPUT_DIR = OUTPUTS_DIR / "analysis"
+MODELING_OUTPUT_DIR = OUTPUTS_DIR / "modeling"
+
+FLAT_SPEEDS = (3, 4, 5, 6, 7, 8)
 SIDES = ("left", "right")
 LEG_JOINTS = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
 G1_LOWER_JOINTS = tuple(f"{side}_{joint}_joint" for side in SIDES for joint in LEG_JOINTS)
@@ -91,6 +101,19 @@ def condition_group(speed_kph: int, grade: int) -> str:
     return CONDITION_GROUPS[0] if grade == 0 else CONDITION_GROUPS[1]
 
 
+def ensure_dir(path: Path) -> Path:
+    """Create the directory and its parents and return its path."""
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def write_json(path: Path, payload: Any) -> Path:
+    """Write indented UTF-8 JSON and return the file path."""
+    ensure_dir(path.parent)
+    path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return path
+
+
 def write_dict_csv(
     path: Path,
     rows: list[dict[str, Any]],
@@ -101,7 +124,7 @@ def write_dict_csv(
         if not rows:
             return
         fieldnames = list(rows[0])
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_dir(path.parent)
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fieldnames)
         writer.writeheader()

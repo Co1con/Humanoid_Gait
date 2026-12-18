@@ -74,7 +74,9 @@ def plot_pca_diagnostics(
     transfer_r3: dict[str, FloatArray] = pca_results["cross_speed_transfer_r3"]
 
     # 1. Pooled PCA cumulative VAF across all 6 speeds (2x3 panels).
-    fig, axes = plt.subplots(2, 3, figsize=(10.6, 5.8), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(10.6, 5.8), sharex=True, sharey=True, constrained_layout=True
+    )
     for idx, (ax, sp) in enumerate(zip(axes.flat, FLAT_SPEEDS)):
         for level, style in ((90.0, ":"), (95.0, "--")):
             ax.axhline(level, color="0.55", ls=style, lw=1.2, zorder=0)
@@ -102,7 +104,9 @@ def plot_pca_diagnostics(
 
     # 2. Per-subject PCA VAF (r=2 top row, r=3 bottom row) across 6 speeds.
     n_sub = len(SUBSET_SPECS)
-    fig, axes = plt.subplots(2, n_sub, figsize=(13.2, 6.0), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, n_sub, figsize=(13.2, 6.0), sharex=True, sharey=True, constrained_layout=True
+    )
     for r_idx, (rank_key, rank_label) in enumerate((("vaf_r2", "r = 2"), ("vaf_r3", "r = 3"))):
         for c_idx, (name, color, _) in enumerate(SUBSET_SPECS):
             ax = axes[r_idx, c_idx]
@@ -122,7 +126,9 @@ def plot_pca_diagnostics(
     save_figure(fig, out_dir / "pca_per_subject_vaf_by_speed")
 
     # 3. Per-subject intrinsic dimensionality R90 and R95 across 6 speeds.
-    fig, axes = plt.subplots(1, n_sub, figsize=(13.2, 3.7), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        1, n_sub, figsize=(13.2, 3.7), sharex=True, sharey=True, constrained_layout=True
+    )
     x = np.arange(len(FLAT_SPEEDS), dtype=float)
     xw, xr = x[:3], x[3:]
     for idx, (ax, (name, color, _)) in enumerate(zip(axes.flat, SUBSET_SPECS)):
@@ -152,7 +158,15 @@ def plot_pca_diagnostics(
             zorder=5,
         )
         if idx == 0:
-            ax.plot([], [], color="#111111", lw=2.3, marker="o", ms=5.0, label="R95 (mean ± SD + subjects)")
+            ax.plot(
+                [],
+                [],
+                color="#111111",
+                lw=2.3,
+                marker="o",
+                ms=5.0,
+                label="R95 (mean ± SD + subjects)",
+            )
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper center", ncol=2)
@@ -188,7 +202,9 @@ def plot_pca_diagnostics(
     save_figure(fig, out_dir / "pca_loo_subspace_alignment")
 
     # 5. LOSO shared-basis vs personal-basis VAF across 6 speeds.
-    fig, axes = plt.subplots(1, n_sub, figsize=(13.2, 3.8), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        1, n_sub, figsize=(13.2, 3.8), sharex=True, sharey=True, constrained_layout=True
+    )
     for idx, (ax, (name, color, _)) in enumerate(zip(axes.flat, SUBSET_SPECS)):
         m_sh2 = _subset_matrix(rows, name, subjects, "shared_loo_vaf_r2", scale=100.0)
         m_sh3 = _subset_matrix(rows, name, subjects, "shared_loo_vaf_r3", scale=100.0)
@@ -204,15 +220,43 @@ def plot_pca_diagnostics(
         mean_p2 = np.nanmean(m_per2, axis=0)
         mean_s3 = np.nanmean(m_sh3, axis=0)
         plot_walk_run_segmented(
-            ax, xw, mean_p2[:3], xr, mean_p2[3:], color=color, lw=2.0, ls="--", marker="s", ms=4.5,
-            label="Personal basis (r=2)" if idx == 0 else None, zorder=5,
+            ax,
+            xw,
+            mean_p2[:3],
+            xr,
+            mean_p2[3:],
+            color=color,
+            lw=2.0,
+            ls="--",
+            marker="s",
+            ms=4.5,
+            label="Personal basis (r=2)" if idx == 0 else None,
+            zorder=5,
         )
         plot_walk_run_segmented(
-            ax, xw, mean_s3[:3], xr, mean_s3[3:], color="#555555", lw=2.0, ls=":", marker="^", ms=4.5,
-            label="LOSO shared basis (r=3)" if idx == 0 else None, zorder=5,
+            ax,
+            xw,
+            mean_s3[:3],
+            xr,
+            mean_s3[3:],
+            color="#555555",
+            lw=2.0,
+            ls=":",
+            marker="^",
+            ms=4.5,
+            label="LOSO shared basis (r=3)" if idx == 0 else None,
+            zorder=5,
         )
         if idx == 0:
-            ax.plot([], [], color="#111111", lw=2.3, marker="o", ms=5.0, label="LOSO shared basis (r=2, + subjects)")
+            ax.plot(
+                [],
+                [],
+                color="#111111",
+                lw=2.3,
+                marker="o",
+                ms=5.0,
+                label="LOSO shared basis (r=2, + subjects)",
+            )
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper center", ncol=3)
     fig.supxlabel("Treadmill speed (km/h)", fontsize=10.8)
@@ -307,7 +351,14 @@ def plot_hip_knee_pca_geometry(geom: dict[str, Any], output_stem: Path) -> None:
         color = SPEED_COLORS[sp]
         ls = "-" if sp <= 5 else "--"
         loop = np.vstack((mean_loops[sp], mean_loops[sp][:1]))
-        ax_a.plot(loop[:, 0], loop[:, 1], color=color, lw=2.2, ls=ls, label=f"{'W' if sp <= 5 else 'R'}{sp}")
+        ax_a.plot(
+            loop[:, 0],
+            loop[:, 1],
+            color=color,
+            lw=2.2,
+            ls=ls,
+            label=f"{'W' if sp <= 5 else 'R'}{sp}",
+        )
         ell = sample_ellipse_curve(pooled_fits[sp], centered=False)
         ax_a.plot(ell[:, 0], ell[:, 1], color=color, lw=1.1, ls=":", alpha=0.85)
         cx, cy = pooled_fits[sp].mean_hip_deg, pooled_fits[sp].mean_knee_deg
@@ -319,7 +370,13 @@ def plot_hip_knee_pca_geometry(geom: dict[str, Any], output_stem: Path) -> None:
             "",
             xy=centers[6],
             xytext=centers[5],
-            arrowprops={"arrowstyle": "-|>", "color": "#111111", "lw": 1.8, "shrinkA": 4, "shrinkB": 4},
+            arrowprops={
+                "arrowstyle": "-|>",
+                "color": "#111111",
+                "lw": 1.8,
+                "shrinkA": 4,
+                "shrinkB": 4,
+            },
             zorder=6,
         )
         dk = centers[6][1] - centers[5][1]
@@ -347,9 +404,25 @@ def plot_hip_knee_pca_geometry(geom: dict[str, Any], output_stem: Path) -> None:
         color = SPEED_COLORS[sp]
         ls = "-" if sp <= 5 else "--"
         loop = np.vstack((cent_loops[sp], cent_loops[sp][:1]))
-        ax_b.plot(loop[:, 0], loop[:, 1], color=color, lw=2.1, ls=ls, alpha=0.88, label=f"{'W' if sp <= 5 else 'R'}{sp}")
+        ax_b.plot(
+            loop[:, 0],
+            loop[:, 1],
+            color=color,
+            lw=2.1,
+            ls=ls,
+            alpha=0.88,
+            label=f"{'W' if sp <= 5 else 'R'}{sp}",
+        )
     ell_g = sample_ellipse_curve(global_fit, centered=True)
-    ax_b.plot(ell_g[:, 0], ell_g[:, 1], color="#111111", lw=2.5, ls="--", label="Global shared ellipse", zorder=6)
+    ax_b.plot(
+        ell_g[:, 0],
+        ell_g[:, 1],
+        color="#111111",
+        lw=2.5,
+        ls="--",
+        label="Global shared ellipse",
+        zorder=6,
+    )
     ax_b.axhline(0.0, color="0.75", lw=0.8, zorder=0)
     ax_b.axvline(0.0, color="0.75", lw=0.8, zorder=0)
     ax_b.text(
@@ -387,18 +460,34 @@ def plot_hip_knee_pca_geometry(geom: dict[str, Any], output_stem: Path) -> None:
         mat = _pivot_geom_matrix(per_subj, subjects, col, speeds)
         for s_row in mat:
             if np.isfinite(s_row).any():
-                plot_walk_run_segmented(ax, xw, s_row[:3], xr, s_row[3:], color=color, lw=0.85, alpha=0.25, zorder=2)
+                plot_walk_run_segmented(
+                    ax, xw, s_row[:3], xr, s_row[3:], color=color, lw=0.85, alpha=0.25, zorder=2
+                )
         mean = np.nanmean(mat, axis=0)
         sd = np.nanstd(mat, axis=0, ddof=1)
         for sx, sm, ss in ((xw, mean[:3], sd[:3]), (xr, mean[3:], sd[3:])):
             ax.fill_between(sx, sm - ss, sm + ss, color=color, alpha=0.16, lw=0, zorder=1)
         plot_walk_run_segmented(
-            ax, xw, mean[:3], xr, mean[3:], color="#111111", lw=2.2, marker="o", ms=4.8,
-            label="Per-subject mean ± SD" if row_i == 0 else None, zorder=4,
+            ax,
+            xw,
+            mean[:3],
+            xr,
+            mean[3:],
+            color="#111111",
+            lw=2.2,
+            marker="o",
+            ms=4.8,
+            label="Per-subject mean ± SD" if row_i == 0 else None,
+            zorder=4,
         )
         pooled_vals = np.array([r[pooled_col] for r in summary], dtype=float)
         ax.scatter(
-            x, pooled_vals, color=RED, marker="D", s=42, zorder=5,
+            x,
+            pooled_vals,
+            color=RED,
+            marker="D",
+            s=42,
+            zorder=5,
             label="Cross-subject pooled" if row_i == 0 else None,
         )
         cross_cv = 100.0 * float(np.std(mean, ddof=1)) / max(abs(float(np.mean(mean))), 1e-12)
@@ -434,11 +523,15 @@ def plot_hip_knee_pca_geometry(geom: dict[str, Any], output_stem: Path) -> None:
         ax = fig.add_subplot(sub_d[row_i, 0])
         if row_i == 0:
             add_panel_label(ax, "d")
-            ax.set_title("Phase-transition sensitive quantities (Walk→Run zone & Walk linear fit)", pad=6)
+            ax.set_title(
+                "Phase-transition sensitive quantities (Walk→Run zone & Walk linear fit)", pad=6
+            )
         mat = _pivot_geom_matrix(per_subj, subjects, col, speeds)
         for s_row in mat:
             if np.isfinite(s_row).any():
-                plot_walk_run_segmented(ax, xw, s_row[:3], xr, s_row[3:], color=color, lw=0.85, alpha=0.25, zorder=2)
+                plot_walk_run_segmented(
+                    ax, xw, s_row[:3], xr, s_row[3:], color=color, lw=0.85, alpha=0.25, zorder=2
+                )
         mean = np.nanmean(mat, axis=0)
         sd = np.nanstd(mat, axis=0, ddof=1)
         for sx, sm, ss in ((xw, mean[:3], sd[:3]), (xr, mean[3:], sd[3:])):
@@ -448,10 +541,26 @@ def plot_hip_knee_pca_geometry(geom: dict[str, Any], output_stem: Path) -> None:
         )
         ax.axvspan(2.0, 3.0, color=YELLOW, alpha=0.14, zorder=0)
         if row_i == 0:
-            ax.text(2.5, 0.94, "W→R", transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=8.4, color="#9A5B00")
+            ax.text(
+                2.5,
+                0.94,
+                "W→R",
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="top",
+                fontsize=8.4,
+                color="#9A5B00",
+            )
 
         slope, intercept, r2 = walk_trends[trend_key]
-        ax.plot(np.linspace(0.0, 2.0, 30), slope * np.linspace(3.0, 5.0, 30) + intercept, color=RED, ls="--", lw=1.6, zorder=5)
+        ax.plot(
+            np.linspace(0.0, 2.0, 30),
+            slope * np.linspace(3.0, 5.0, 30) + intercept,
+            color=RED,
+            ls="--",
+            lw=1.6,
+            zorder=5,
+        )
         jump = mean[3] - mean[2]
         unit = "Hz" if trend_key == "freq" else "°"
         ax.text(

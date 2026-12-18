@@ -1,7 +1,6 @@
 """Shared G1 kinematics, calibrated targets, CSV I/O, and trajectory metrics."""
 
 import re
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -11,7 +10,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from src.config import CSV_COLUMNS, G1_LOWER_JOINTS, SIDES
+from src.config import CSV_COLUMNS, G1_LOWER_JOINTS, G1_XML_PATH, SIDES
 from src.preprocess.loader import (
     BoolArray,
     FloatArray,
@@ -26,7 +25,7 @@ from src.preprocess.loader import (
 
 ROOT_DOF_COUNT = 5
 STATE_SIZE = ROOT_DOF_COUNT + len(G1_LOWER_JOINTS)
-DEFAULT_XML = Path(sys.prefix) / "Lib/site-packages/mjlab/asset_zoo/robots/unitree_g1/xmls/g1.xml"
+DEFAULT_XML = G1_XML_PATH
 DIRECTION_WEIGHT = 0.12
 FOOT_ROTATION_WEIGHT = 0.15
 IK_DAMPING = 0.015

@@ -12,12 +12,21 @@ from scipy.interpolate import CubicSpline
 from scipy.signal import savgol_filter
 from scipy.spatial import cKDTree
 
-from src.analysis.data import RESAMPLE_POINTS, compute_angular_velocity, extract_trial_cycles
-from src.config import CSV_COLUMNS, PROCESSED_DATA_DIR, RAW_DATA_DIR, discover_locomotion_trials
+from src.analysis.data import (
+    RESAMPLE_POINTS,
+    compute_angular_velocity,
+    extract_trial_cycles,
+)
+from src.config import (
+    CSV_COLUMNS,
+    FLAT_SPEEDS,
+    PROCESSED_DATA_DIR,
+    RAW_DATA_DIR,
+    discover_locomotion_trials,
+)
 
 from .model import ConditionPriorParams, EllipseParams
 
-FLAT_SPEEDS = (3, 4, 5, 6, 7, 8)
 SUBJECTS = tuple(f"S{number:02d}" for number in range(1, 13))
 JOINTS = (0, 3)
 
@@ -91,7 +100,9 @@ def _chebyshev_interior_center(orbit_deg: np.ndarray) -> np.ndarray:
     return fine if fine is not None else coarse
 
 
-def fit_condition_prior(centers: dict[int, np.ndarray], frequencies: dict[int, float]) -> ConditionPriorParams:
+def fit_condition_prior(
+    centers: dict[int, np.ndarray], frequencies: dict[int, float]
+) -> ConditionPriorParams:
     """Least-squares affine fits to the three physical outputs, separately per gait."""
     speeds = np.array(sorted(centers), dtype=float)
     if not len(speeds):
@@ -112,7 +123,9 @@ def fit_condition_prior(centers: dict[int, np.ndarray], frequencies: dict[int, f
         intercept = outputs.mean(axis=0) - slope * branch.mean()
         intercepts.append(tuple(intercept.tolist()))
         slopes.append(tuple(slope.tolist()))
-    return ConditionPriorParams(float(speeds.min()), float(speeds.max()), tuple(intercepts), tuple(slopes))
+    return ConditionPriorParams(
+        float(speeds.min()), float(speeds.max()), tuple(intercepts), tuple(slopes)
+    )
 
 
 def _fit_ellipse(centered_deg: np.ndarray, velocity_deg: np.ndarray) -> EllipseParams:
@@ -135,7 +148,10 @@ def _fit_ellipse(centered_deg: np.ndarray, velocity_deg: np.ndarray) -> EllipseP
 
 
 def _reference(
-    subject_cycles: np.ndarray, frequency: float, center: np.ndarray, scale: float,
+    subject_cycles: np.ndarray,
+    frequency: float,
+    center: np.ndarray,
+    scale: float,
 ) -> ReferenceOrbit:
     """Smooth across the RHS seam, then differentiate the same periodic curve in seconds."""
     population = subject_cycles.mean(axis=0)
@@ -144,7 +160,9 @@ def _reference(
     closed = np.vstack((smooth, smooth[0]))
     spline = CubicSpline(time, closed, bc_type="periodic", axis=0)
     velocity = spline(time[:-1], 1)
-    return ReferenceOrbit(smooth, (smooth - center) / scale, velocity, subject_cycles, frequency, center)
+    return ReferenceOrbit(
+        smooth, (smooth - center) / scale, velocity, subject_cycles, frequency, center
+    )
 
 
 def load_gait_data(
@@ -193,7 +211,9 @@ def load_gait_data(
                 header = next(csv.reader(stream), [])
             if tuple(header[:20]) != CSV_COLUMNS[:20]:
                 raise ValueError(f"Unexpected joint or pelvis column order in {csv_path}")
-            cycles = extract_trial_cycles(csv_path, trial.mat_path, grade=0, n_points=RESAMPLE_POINTS)
+            cycles = extract_trial_cycles(
+                csv_path, trial.mat_path, grade=0, n_points=RESAMPLE_POINTS
+            )
             angles = np.rad2deg(cycles.joints[:, JOINTS])
             velocity = compute_angular_velocity(cycles.time, angles)
             mean_cycle = np.rad2deg(cycles.cycles_q[:, :, JOINTS].mean(axis=0))
@@ -230,7 +250,12 @@ def load_gait_data(
         for speed in speeds
     }
     return GaitData(
-        speeds, prior_params, ellipse_params, references,
-        (centered / scale).astype(np.float32), (velocity / scale).astype(np.float32),
-        speed_kph, gait_code,
+        speeds,
+        prior_params,
+        ellipse_params,
+        references,
+        (centered / scale).astype(np.float32),
+        (velocity / scale).astype(np.float32),
+        speed_kph,
+        gait_code,
     )

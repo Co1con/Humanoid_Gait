@@ -1,5 +1,7 @@
 """16D phase-space embedding health and non-local separation diagnostics for P3 readiness."""
 
+from __future__ import annotations
+
 from collections import defaultdict
 from typing import Any
 
@@ -16,7 +18,7 @@ def compute_phase_space_embedding_health(
     indices: tuple[int, ...] = D_PER_INDICES,
     min_phase_sep: float = 0.15,
 ) -> list[dict[str, Any]]:
-    """Measure 16D mean-orbit non-local separation and 15D normal-space transverse radius per condition."""
+    """Measure 16D orbit separation and 15D transverse radius per condition."""
     groups: dict[tuple[int, int], list[tuple[str, int, int]]] = defaultdict(list)
     for key in sorted(mean_q_by_key):
         groups[key[1:]].append(key)
@@ -47,7 +49,7 @@ def compute_phase_space_embedding_health(
         ankle_distances = np.linalg.norm(ankle_mean[:, None] - ankle_mean[None], axis=2)
 
         separation = float(np.min(distances[mask]))
-        # Project deviations onto the (2*width - 1)-D normal space orthogonal to the mean orbit tangent.
+        # Project deviations onto the normal space of the mean orbit tangent.
         tangents = np.roll(x_mean, -1, axis=0) - np.roll(x_mean, 1, axis=0)
         tangents = tangents / np.maximum(np.linalg.norm(tangents, axis=1, keepdims=True), EPS)
         diff = x_all - x_mean[None]

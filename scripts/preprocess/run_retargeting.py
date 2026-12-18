@@ -1,5 +1,7 @@
 """Main P1 retargeting entry point for all S01-S12 walking and running trials."""
 
+from __future__ import annotations
+
 import argparse
 import os
 import sys
@@ -7,10 +9,11 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from src.config import (
     INTERIM_DATA_DIR,
+    PROJECT_ROOT,
     RAW_DATA_DIR,
     DiscoveredTrial,
     discover_locomotion_trials,
@@ -104,7 +107,7 @@ def main() -> None:
             eta_min = ((time.perf_counter() - start) / completed) * (total - completed) / 60.0
             print(
                 f"[{completed:3d}/{total}] Done [{method}] {trial.mat_path.name} -> "
-                f"{out_path.relative_to(ROOT)} ({status}) | ETA {eta_min:.1f}m",
+                f"{out_path.relative_to(PROJECT_ROOT)} ({status}) | ETA {eta_min:.1f}m",
                 flush=True,
             )
     else:
@@ -123,12 +126,14 @@ def main() -> None:
                 eta_min = ((time.perf_counter() - start) / completed) * (total - completed) / 60.0
                 print(
                     f"[{completed:3d}/{total}] [{method}] {trial.mat_path.name:<24} -> "
-                    f"{out_path.relative_to(ROOT)} ({status}) | ETA {eta_min:.1f}m",
+                    f"{out_path.relative_to(PROJECT_ROOT)} ({status}) | ETA {eta_min:.1f}m",
                     flush=True,
                 )
 
     total_min = (time.perf_counter() - start) / 60.0
-    print(f"\nFinished all {completed}/{total} retargeting jobs in {total_min:.2f} min.", flush=True)
+    print(
+        f"\nFinished all {completed}/{total} retargeting jobs in {total_min:.2f} min.", flush=True
+    )
 
 
 if __name__ == "__main__":

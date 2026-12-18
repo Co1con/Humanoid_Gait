@@ -53,7 +53,11 @@ class ConditionPrior(nn.Module):
         self.register_buffer("slopes", torch.tensor(params.slopes, dtype=torch.float32))
 
     def controls(
-        self, speed_kph: Tensor | float, gait_code: Tensor | float, *, clamp_speed: bool = True,
+        self,
+        speed_kph: Tensor | float,
+        gait_code: Tensor | float,
+        *,
+        clamp_speed: bool = True,
     ) -> tuple[Tensor, Tensor]:
         """Broadcast controls on the prior's device; optionally clamp speed to fitted domain."""
         speed = torch.as_tensor(speed_kph, device=self.slopes.device, dtype=self.slopes.dtype)
@@ -70,7 +74,9 @@ class ConditionPrior(nn.Module):
         normalized = (speed - self.v_min) / span
         return torch.stack((normalized, gait), dim=-1)
 
-    def forward(self, speed_kph: Tensor | float, gait_code: Tensor | float) -> tuple[Tensor, Tensor]:
+    def forward(
+        self, speed_kph: Tensor | float, gait_code: Tensor | float
+    ) -> tuple[Tensor, Tensor]:
         """Return the joint center (..., 2) in degrees and cadence (...) in Hz."""
         speed, gait = self.controls(speed_kph, gait_code, clamp_speed=not self.allow_extrapolation)
         speed = speed.unsqueeze(-1)
@@ -99,7 +105,9 @@ class PCAEllipseSkeleton(nn.Module):
         if min(params.A, params.B, params.scale_deg) <= 0 or abs(params.rotation_sign) != 1:
             raise ValueError("Expected positive axes and scale, and rotation_sign = +/-1.")
         if not 0 < r_core < r_inner_full < 1.75 or r_far <= 1.75:
-            raise ValueError("Gate transitions must satisfy 0 < r_core < r_inner_full < 1.75 < r_far.")
+            raise ValueError(
+                "Gate transitions must satisfy 0 < r_core < r_inner_full < 1.75 < r_far."
+            )
         self.r_core = r_core
         self.r_inner_full = r_inner_full
         self.r_far = r_far
@@ -165,7 +173,8 @@ class DiffusionScoreTeacher(nn.Module):
         self.input_layer = nn.Linear(2 + 2 + 32, hidden_dim)
         self.blocks = nn.ModuleList(
             nn.Sequential(
-                nn.Linear(hidden_dim, hidden_dim), nn.SiLU(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.SiLU(),
                 nn.Linear(hidden_dim, hidden_dim),
             )
             for _ in range(num_blocks)
@@ -226,14 +235,18 @@ class EnergyShapedPHSStudent(nn.Module):
         self.prior = prior
         self.skeleton = skeleton
         self.gamma = gamma
-        self.energy_layers = nn.ModuleList([
-            nn.Linear(4, hidden_dim),
-            nn.Linear(hidden_dim, hidden_dim),
-            nn.Linear(hidden_dim, 1),
-        ])
+        self.energy_layers = nn.ModuleList(
+            [
+                nn.Linear(4, hidden_dim),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.Linear(hidden_dim, 1),
+            ]
+        )
         nn.init.zeros_(self.energy_layers[-1].weight)
         nn.init.zeros_(self.energy_layers[-1].bias)
-        self.rhythm_layers = nn.Sequential(nn.Linear(4, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, 1))
+        self.rhythm_layers = nn.Sequential(
+            nn.Linear(4, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, 1)
+        )
         nn.init.zeros_(self.rhythm_layers[-1].weight)
         nn.init.constant_(self.rhythm_layers[-1].bias, math.log(math.expm1(0.9)))
         if period_table is None:
@@ -264,7 +277,10 @@ class EnergyShapedPHSStudent(nn.Module):
         return quadratic + window * self.delta_E_net(x, cond)  # (B, 1)
 
     def energy_and_grad(
-        self, x: Tensor, cond: Tensor, create_graph: bool = False,
+        self,
+        x: Tensor,
+        cond: Tensor,
+        create_graph: bool = False,
     ) -> tuple[Tensor, Tensor]:
         """Return E and its spatial gradient, including inside a no_grad rollout.
 
@@ -276,7 +292,7 @@ class EnergyShapedPHSStudent(nn.Module):
             if not x.requires_grad:
                 x = x.detach().requires_grad_(True)
             energy = self.energy(x, cond)  # (B, 1)
-            gradient, = torch.autograd.grad(energy.sum(), x, create_graph=create_graph)
+            (gradient,) = torch.autograd.grad(energy.sum(), x, create_graph=create_graph)
         if not create_graph:
             energy = energy.detach()
         return energy, gradient  # (B, 1), (B, 2)
@@ -286,7 +302,7 @@ class EnergyShapedPHSStudent(nn.Module):
         return 0.1 + F.softplus(self.rhythm_layers(features))  # (B, 1)
 
     def rhythm_net(self, x: Tensor, cond: Tensor) -> Tensor:
-        """Positive within-stride modulation b_phi, with convex Walk/Run blending when g in (0, 1)."""
+        """Return positive within-stride modulation with convex walk/run blending."""
         cond_full = cond.expand_as(x)
         g = cond_full[:, 1:2]
         if bool(torch.all((g == 0.0) | (g == 1.0))):
@@ -316,7 +332,9 @@ class EnergyShapedPHSStudent(nn.Module):
             values.append(self.energy(states, cond.expand_as(states)))
         field = torch.cat(values).reshape(resolution, resolution).cpu().numpy()
         coords = axis.cpu().numpy()
-        curves = contourpy.contour_generator(x=coords, y=coords, z=field, line_type="Separate").lines(1.0)
+        curves = contourpy.contour_generator(
+            x=coords, y=coords, z=field, line_type="Separate"
+        ).lines(1.0)
         if len(curves) != 1 or not np.allclose(curves[0][0], curves[0][-1]):
             raise ValueError(f"Expected one closed E=1 contour, found {len(curves)} components.")
 
@@ -335,7 +353,8 @@ class EnergyShapedPHSStudent(nn.Module):
         if magnitude.min() < 1e-5 or (energy - 1.0).abs().max() > 5e-3:
             raise ValueError(
                 f"Could not resolve a regular E=1 contour "
-                f"(min |grad|={magnitude.min().item():.2e}, max |E-1|={(energy - 1.0).abs().max().item():.2e})."
+                f"(min |grad|={magnitude.min().item():.2e}, max "
+                f"|E-1|={(energy - 1.0).abs().max().item():.2e})."
             )
         rhythm = self.rhythm_net(vertices, conditions).squeeze(-1)
         integrand = 1.0 / (rhythm * magnitude)
@@ -349,7 +368,9 @@ class EnergyShapedPHSStudent(nn.Module):
         The period is Z/(f Z) = 1/f. Require successive grid refinements to
         agree within 0.1%; actual RK4 cadence is measured independently.
         """
-        speeds = torch.as_tensor(speeds, device=self.skeleton.axes.device, dtype=self.skeleton.axes.dtype)
+        speeds = torch.as_tensor(
+            speeds, device=self.skeleton.axes.device, dtype=self.skeleton.axes.dtype
+        )
         gaits = torch.as_tensor(gaits, device=speeds.device, dtype=speeds.dtype)
         if speeds.ndim != 1 or not len(speeds) or speeds.shape != gaits.shape:
             raise ValueError("Supply equally sized, nonempty vectors of speeds and gaits.")
@@ -366,11 +387,15 @@ class EnergyShapedPHSStudent(nn.Module):
             previous = self._contour_integral(cond, 513)
             for resolution in (1025, 2049):
                 refined = self._contour_integral(cond, resolution)
-                if torch.isclose(refined, previous, rtol=0.002, atol=0.0) and torch.isfinite(refined):
+                if torch.isclose(refined, previous, rtol=0.002, atol=0.0) and torch.isfinite(
+                    refined
+                ):
                     break
                 previous = refined
             else:
-                raise ValueError("Period quadrature did not converge; check the learned energy landscape.")
+                raise ValueError(
+                    "Period quadrature did not converge; check the learned energy landscape."
+                )
             factors.append(refined)
         self.period_table = torch.stack((speeds, gaits, torch.stack(factors)), dim=-1)
         return self.period_table
@@ -420,7 +445,9 @@ class EnergyShapedPHSStudent(nn.Module):
         tangent = gradient @ self.skeleton.J_signed.T  # (B, 2)
         omega = cadence_factor * self.rhythm_net(x, cond)  # (B, 1)
         grad_norm_sq = gradient.square().sum(dim=-1, keepdim=True)  # (B, 1)
-        damping = self.gamma / (grad_norm_sq + self.DAMPING_EPS)  # R(x) = gamma / (||grad E||^2 + eps)
+        damping = self.gamma / (
+            grad_norm_sq + self.DAMPING_EPS
+        )  # R(x) = gamma / (||grad E||^2 + eps)
         restoring = -damping * (energy - 1.0) * gradient
         return omega * tangent + restoring  # (B, 2)
 
@@ -429,8 +456,12 @@ class EnergyShapedPHSStudent(nn.Module):
         return self._velocity(x, *self._controls(speed_kph, gait_code))
 
     def _rk4(
-        self, x: Tensor, dt: float, start: tuple[Tensor, Tensor],
-        middle: tuple[Tensor, Tensor], end: tuple[Tensor, Tensor],
+        self,
+        x: Tensor,
+        dt: float,
+        start: tuple[Tensor, Tensor],
+        middle: tuple[Tensor, Tensor],
+        end: tuple[Tensor, Tensor],
     ) -> Tensor:
         first = self._velocity(x, *start)
         second = self._velocity(x + 0.5 * dt * first, *middle)
@@ -446,7 +477,12 @@ class EnergyShapedPHSStudent(nn.Module):
 
     @torch.no_grad()
     def rollout_constant_batch(
-        self, x0: Tensor, speeds: Tensor, gaits: Tensor, dt: float, steps: int,
+        self,
+        x0: Tensor,
+        speeds: Tensor,
+        gaits: Tensor,
+        dt: float,
+        steps: int,
     ) -> Tensor:
         """Integrate all conditions/initial states together; return (steps+1, B, 2)."""
         controls = self._controls(speeds, gaits)

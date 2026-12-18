@@ -7,12 +7,16 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import matplotlib as mpl
 import numpy as np
 import torch
 from matplotlib.figure import Figure
 from torch import Tensor, nn
 from torch.nn import functional as F
 from tqdm.auto import tqdm
+
+from src.config import ensure_dir
+from src.plotting import BLUE, ORANGE, PUB_STYLE, PURPLE, TEAL, YELLOW, save_figure
 
 from .data import GaitData
 from .model import (
@@ -73,42 +77,58 @@ def restore_model(checkpoint: dict, device: str) -> DiffusionScoreTeacher | Ener
     else:
         prior = ConditionPrior(ConditionPriorParams(**metadata["prior"]))
         skeleton = PCAEllipseSkeleton(EllipseParams(**metadata["ellipse"]))
-        model = EnergyShapedPHSStudent(prior, skeleton, period_table=state["period_table"], **checkpoint["model_args"])
+        model = EnergyShapedPHSStudent(
+            prior, skeleton, period_table=state["period_table"], **checkpoint["model_args"]
+        )
     model.load_state_dict(state, strict=True)
     return model.to(device).eval().requires_grad_(False)
 
 
 def _save_run(
-    output_dir: Path, stage: str, model: nn.Module, model_args: dict,
-    data: GaitData, config: TrainingConfig, curves: dict[str, list[dict[str, float]]],
+    output_dir: Path,
+    stage: str,
+    model: nn.Module,
+    model_args: dict,
+    data: GaitData,
+    config: TrainingConfig,
+    curves: dict[str, list[dict[str, float]]],
 ) -> Path:
-    output_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(output_dir)
     path = output_dir / f"{stage}_checkpoint.pt"
-    torch.save({
-        "version": CHECKPOINT_VERSION,
-        "stage": stage,
-        "metadata": data.metadata(),
-        "model_args": model_args,
-        "state_dict": model.state_dict(),
-        "config": asdict(config),
-        "history": curves,
-    }, path)
-    figure = Figure(figsize=(6 * len(curves), 4), layout="constrained")
-    for index, (title, history) in enumerate(curves.items(), start=1):
-        axis = figure.add_subplot(1, len(curves), index)
-        for key in history[0]:
-            values = [record[key] for record in history]
-            axis.plot(range(1, len(values) + 1), values, label=key)
-        axis.set(title=title, xlabel="Epoch", ylabel="Mean loss", yscale="symlog")
-        axis.set_yscale("symlog", linthresh=1e-6)
-        axis.grid(alpha=0.2)
-        axis.legend(frameon=False)
-    figure.savefig(output_dir / f"{stage}_training_curves.png", dpi=180)
+    torch.save(
+        {
+            "version": CHECKPOINT_VERSION,
+            "stage": stage,
+            "metadata": data.metadata(),
+            "model_args": model_args,
+            "state_dict": model.state_dict(),
+            "config": asdict(config),
+            "history": curves,
+        },
+        path,
+    )
+    with mpl.rc_context(PUB_STYLE):
+        figure = Figure(figsize=(6 * len(curves), 4), layout="constrained")
+        for index, (title, history) in enumerate(curves.items(), start=1):
+            axis = figure.add_subplot(1, len(curves), index)
+            axis.set_prop_cycle(color=[BLUE, ORANGE, TEAL, YELLOW, PURPLE])
+            for key in history[0]:
+                values = [record[key] for record in history]
+                axis.plot(range(1, len(values) + 1), values, label=key)
+            axis.set(title=title, xlabel="Epoch", ylabel="Mean loss", yscale="symlog")
+            axis.set_yscale("symlog", linthresh=1e-6)
+            axis.grid(alpha=0.2)
+            axis.legend(frameon=False)
+        save_figure(figure, output_dir / f"{stage}_training_curves")
     return path
 
 
 def _optimize(
-    label: str, layers: nn.Module, epochs: int, count: int, config: TrainingConfig,
+    label: str,
+    layers: nn.Module,
+    epochs: int,
+    count: int,
+    config: TrainingConfig,
     batch_losses: Callable[[Tensor], dict[str, Tensor]],
 ) -> list[dict[str, float]]:
     """Shuffle on device and transfer only aggregated epoch statistics to the host."""
@@ -144,7 +164,10 @@ def _frames(data: GaitData, prior: ConditionPrior, device: str) -> tuple[Tensor,
 
 
 def train_teacher(
-    data: GaitData, output_dir: Path, config: TrainingConfig, device: str,
+    data: GaitData,
+    output_dir: Path,
+    config: TrainingConfig,
+    device: str,
 ) -> Path:
     """Stage 1: fit a multi-scale conditional score to the full pooled frame distribution."""
     torch.manual_seed(config.seed)
@@ -156,8 +179,18 @@ def train_teacher(
     def batch_losses(indices: Tensor) -> dict[str, Tensor]:
         return {"loss": teacher.dsm_loss(states[indices], conditions[indices])}
 
-    history = _optimize("1 | DSM", teacher, config.teacher_epochs, len(states), config, batch_losses)
-    return _save_run(output_dir, "teacher", teacher, model_args, data, config, {"Denoising score matching": history})
+    history = _optimize(
+        "1 | DSM", teacher, config.teacher_epochs, len(states), config, batch_losses
+    )
+    return _save_run(
+        output_dir,
+        "teacher",
+        teacher,
+        model_args,
+        data,
+        config,
+        {"Denoising score matching": history},
+    )
 
 
 @dataclass(frozen=True)
@@ -181,7 +214,10 @@ def _reference_batch(data: GaitData, prior: ConditionPrior, device: str) -> _Ref
 
 
 def _normal_score_loss(
-    student: EnergyShapedPHSStudent, teacher: DiffusionScoreTeacher, states: Tensor, cond: Tensor,
+    student: EnergyShapedPHSStudent,
+    teacher: DiffusionScoreTeacher,
+    states: Tensor,
+    cond: Tensor,
 ) -> Tensor:
     """Match only the normal component; tangential dwell-time density is irrelevant.
 
@@ -206,7 +242,10 @@ def _normal_score_loss(
 
 
 def _critical_loss(
-    student: EnergyShapedPHSStudent, reference: _ReferenceBatch, count: int, margin: float,
+    student: EnergyShapedPHSStudent,
+    reference: _ReferenceBatch,
+    count: int,
+    margin: float,
 ) -> Tensor:
     """Penalize small gradients throughout the active annulus and near notches.
 
@@ -222,7 +261,9 @@ def _critical_loss(
     global_states = skeleton.from_unit_circle(direction * radius)
     selected = torch.randint(len(reference.states), (count,), device=samples.device)
     local_states = reference.states[selected] + 0.15 * torch.randn_like(global_states)
-    use_local = (torch.rand_like(radius) < 0.35) & (skeleton.hamiltonian(local_states) > skeleton.r_core**2)
+    use_local = (torch.rand_like(radius) < 0.35) & (
+        skeleton.hamiltonian(local_states) > skeleton.r_core**2
+    )
     states = torch.where(use_local, local_states, global_states)
     _, gradient = student.energy_and_grad(states, reference.conditions[selected], create_graph=True)
     violations = F.relu(margin - gradient.norm(dim=-1)).square()
@@ -230,25 +271,43 @@ def _critical_loss(
 
 
 def _energy_losses(
-    student: EnergyShapedPHSStudent, teacher: DiffusionScoreTeacher, reference: _ReferenceBatch,
-    states: Tensor, conditions: Tensor, config: TrainingConfig,
+    student: EnergyShapedPHSStudent,
+    teacher: DiffusionScoreTeacher,
+    reference: _ReferenceBatch,
+    states: Tensor,
+    conditions: Tensor,
+    config: TrainingConfig,
 ) -> dict[str, Tensor]:
     score = _normal_score_loss(student, teacher, states, conditions)
-    energy, gradient = student.energy_and_grad(reference.states, reference.conditions, create_graph=True)
+    energy, gradient = student.energy_and_grad(
+        reference.states, reference.conditions, create_graph=True
+    )
     orbit = (energy - 1.0).square().mean()
     tangent = gradient @ student.skeleton.J_signed.T
     alignment = F.cosine_similarity(tangent, reference.velocities, dim=-1)
     tangent_loss = (1.0 - alignment).mean()
-    critical = _critical_loss(student, reference, max(len(states), len(reference.states)), config.gradient_margin)
-    total = (
-        config.score_weight * score + config.orbit_weight * orbit
-        + config.tangent_weight * tangent_loss + config.critical_weight * critical
+    critical = _critical_loss(
+        student, reference, max(len(states), len(reference.states)), config.gradient_margin
     )
-    return {"loss": total, "score": score, "orbit": orbit, "tangent": tangent_loss, "critical": critical}
+    total = (
+        config.score_weight * score
+        + config.orbit_weight * orbit
+        + config.tangent_weight * tangent_loss
+        + config.critical_weight * critical
+    )
+    return {
+        "loss": total,
+        "score": score,
+        "orbit": orbit,
+        "tangent": tangent_loss,
+        "critical": critical,
+    }
 
 
 def _train_rhythm(
-    student: EnergyShapedPHSStudent, reference: _ReferenceBatch, config: TrainingConfig,
+    student: EnergyShapedPHSStudent,
+    reference: _ReferenceBatch,
+    config: TrainingConfig,
 ) -> list[dict[str, float]]:
     """Fit b up to a condition-wise constant, which Z subsequently cancels.
 
@@ -270,12 +329,21 @@ def _train_rhythm(
         return {"loss": F.mse_loss(predicted.log(), measured[indices].log())}
 
     return _optimize(
-        "2B | Rhythm", student.rhythm_layers, config.rhythm_epochs, len(measured), config, rhythm_losses,
+        "2B | Rhythm",
+        student.rhythm_layers,
+        config.rhythm_epochs,
+        len(measured),
+        config,
+        rhythm_losses,
     )
 
 
 def train_student(
-    data: GaitData, output_dir: Path, teacher_ckpt: Path, config: TrainingConfig, device: str,
+    data: GaitData,
+    output_dir: Path,
+    teacher_ckpt: Path,
+    config: TrainingConfig,
+    device: str,
 ) -> Path:
     """Stage 2 only: freeze a compatible teacher, shape energy, fit timing and calibrate."""
     checkpoint = load_checkpoint(teacher_ckpt, "teacher")
@@ -287,23 +355,38 @@ def train_student(
     for section in ("prior", "ellipse"):
         for key, value in expected[section].items():
             if not np.allclose(stored[section][key], value, atol=1e-6, rtol=1e-6):
-                raise ValueError(f"Incompatible teacher {section}.{key}; use the same training trials.")
+                raise ValueError(
+                    f"Incompatible teacher {section}.{key}; use the same training trials."
+                )
 
     torch.manual_seed(config.seed)
     teacher = restore_model(checkpoint, device)
     model_args = {"gamma": config.gamma}
-    student = EnergyShapedPHSStudent(
-        ConditionPrior(data.prior_params), PCAEllipseSkeleton(data.ellipse_params), **model_args,
-    ).to(device).train()
+    student = (
+        EnergyShapedPHSStudent(
+            ConditionPrior(data.prior_params),
+            PCAEllipseSkeleton(data.ellipse_params),
+            **model_args,
+        )
+        .to(device)
+        .train()
+    )
     student.rhythm_layers.requires_grad_(False)
     states, conditions = _frames(data, student.prior, device)
     reference = _reference_batch(data, student.prior, device)
 
     def energy_losses(indices: Tensor) -> dict[str, Tensor]:
-        return _energy_losses(student, teacher, reference, states[indices], conditions[indices], config)
+        return _energy_losses(
+            student, teacher, reference, states[indices], conditions[indices], config
+        )
 
     energy_history = _optimize(
-        "2A | Energy", student.energy_layers, config.energy_epochs, len(states), config, energy_losses,
+        "2A | Energy",
+        student.energy_layers,
+        config.energy_epochs,
+        len(states),
+        config,
+        energy_losses,
     )
     rhythm_history = _train_rhythm(student, reference, config)
     student.eval().requires_grad_(False)

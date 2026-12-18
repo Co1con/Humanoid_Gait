@@ -1,5 +1,7 @@
 """Standardized PCA and 2D Hip-Knee ellipse geometry diagnostics for Unitree G1 gait."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Any
 
@@ -62,9 +64,7 @@ def fit_standardized_pca(
     return mean, std, vt, vaf / max(energy[-1], EPS)
 
 
-def compute_subspace_alignment(
-    u_a: FloatArray, u_b: FloatArray, k: int = 2
-) -> tuple[float, float]:
+def compute_subspace_alignment(u_a: FloatArray, u_b: FloatArray, k: int = 2) -> tuple[float, float]:
     """Returns mean squared cosine and largest principal angle in degrees."""
     if not 1 <= k <= min(len(u_a), len(u_b)):
         raise ValueError("Both bases must contain at least k rows and k must be positive.")
@@ -254,7 +254,9 @@ def evaluate_hip_knee_geometry_flat_6speed(
         loops_cent: list[FloatArray] = []
         sp_rows: list[dict[str, Any]] = []
         for subj in sp_subjs:
-            xy_deg = np.rad2deg(mean_q_by_key[(subj, sp, 0)][:, [LEFT_HIP_PITCH_IDX, LEFT_KNEE_IDX]])
+            xy_deg = np.rad2deg(
+                mean_q_by_key[(subj, sp, 0)][:, [LEFT_HIP_PITCH_IDX, LEFT_KNEE_IDX]]
+            )
             fit = fit_2d_pca_ellipse(xy_deg)
             freq = float(freq_by_key[(subj, sp, 0)])
 
@@ -332,8 +334,12 @@ def evaluate_hip_knee_geometry_flat_6speed(
                 "pooled_b_deg": pooled_fit.semi_minor_b_deg,
                 "pooled_ab": pooled_fit.aspect_ratio_ab,
                 "pooled_theta_deg": pooled_fit.theta_deg,
-                "pooled_a_inflation_pct": 100.0 * (pooled_fit.semi_major_a_deg - a_m) / max(a_m, EPS),
-                "pooled_b_inflation_pct": 100.0 * (pooled_fit.semi_minor_b_deg - b_m) / max(b_m, EPS),
+                "pooled_a_inflation_pct": 100.0
+                * (pooled_fit.semi_major_a_deg - a_m)
+                / max(a_m, EPS),
+                "pooled_b_inflation_pct": 100.0
+                * (pooled_fit.semi_minor_b_deg - b_m)
+                / max(b_m, EPS),
             }
         )
 
@@ -341,8 +347,12 @@ def evaluate_hip_knee_geometry_flat_6speed(
     walk_rows = [r for r in summary_rows if r["speed_kph"] in (3, 4, 5)]
     walk_x = np.array([r["speed_kph"] for r in walk_rows], dtype=float)
     walk_trends = {
-        "mean_hip": _linear_fit(walk_x, np.array([r["mean_hip_mean"] for r in walk_rows], dtype=float)),
-        "mean_knee": _linear_fit(walk_x, np.array([r["mean_knee_mean"] for r in walk_rows], dtype=float)),
+        "mean_hip": _linear_fit(
+            walk_x, np.array([r["mean_hip_mean"] for r in walk_rows], dtype=float)
+        ),
+        "mean_knee": _linear_fit(
+            walk_x, np.array([r["mean_knee_mean"] for r in walk_rows], dtype=float)
+        ),
         "freq": _linear_fit(walk_x, np.array([r["freq_mean"] for r in walk_rows], dtype=float)),
     }
 

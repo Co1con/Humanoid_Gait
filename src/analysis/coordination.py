@@ -1,5 +1,7 @@
 """Bilateral symmetry (BAS), waveform consistency (CMC), and phase-locking (DP) metrics."""
 
+from __future__ import annotations
+
 import numpy as np
 
 from src.analysis.data import EPS
@@ -7,7 +9,7 @@ from src.config import LEG_JOINTS
 from src.preprocess.loader import FloatArray
 
 # Mirror sign convention verified from Unitree G1 g1.xml joint axes:
-# pitch/knee share +Y axis (+1); hip_roll/ankle_roll (+X) and hip_yaw (+Z) invert between left/right (-1).
+# Pitch and knee axes retain their signs. Roll and yaw axes invert across sides.
 MIRROR_SIGNS = np.array([1.0, -1.0, -1.0, 1.0, 1.0, -1.0], dtype=float)
 CRP_JOINT_PAIRS = (
     ("hip_pitch-knee", (0, 3), (6, 9)),
@@ -21,7 +23,7 @@ CRP_JOINT_PAIRS = (
 
 
 def compute_bilateral_symmetry(mean_q: FloatArray) -> tuple[FloatArray, FloatArray]:
-    """Compute bilateral anti-phase correlation (BAS) and left/right ROM symmetry ratio for 6 joint pairs."""
+    """Compute bilateral anti-phase correlation and ROM ratios for six joint pairs."""
     n_points = mean_q.shape[0]
     half_shift = n_points // 2
     bas = np.empty(len(LEG_JOINTS), dtype=float)
@@ -43,7 +45,7 @@ def compute_bilateral_symmetry(mean_q: FloatArray) -> tuple[FloatArray, FloatArr
 
 
 def compute_cmc(curves: FloatArray, remove_offset: bool = False) -> FloatArray:
-    """Compute Coefficient of Multiple Correlation (Kadaba 1989 / Ferrari 2010) over (N, M, C) curves."""
+    """Compute CMC over (N, M, C) curves (Kadaba 1989, Ferrari 2010)."""
     data = curves - np.mean(curves, axis=1, keepdims=True) if remove_offset else curves
     n_curves, n_points, _ = data.shape
     if n_curves < 2:
@@ -62,7 +64,7 @@ def compute_leave_one_out_cmc(
     curves: FloatArray,
     remove_offset: bool = True,
 ) -> FloatArray:
-    """Compute each subject's CMC against the mean template of the other S-1 subjects; shape (S, C)."""
+    """Compute per-subject CMC against the mean of the other subjects, shaped (S, C)."""
     n_subj, _, n_ch = curves.shape
     out = np.full((n_subj, n_ch), np.nan, dtype=float)
     if n_subj < 2:
@@ -79,7 +81,7 @@ def compute_inter_protocol_cmc(
     curves_b: FloatArray,
     remove_offset: bool = True,
 ) -> FloatArray:
-    """Compute Ferrari et al. (2010) inter-protocol CMC between two retargeting methods of shape (N, M, C)."""
+    """Compute inter-protocol CMC for two (N, M, C) arrays (Ferrari et al. 2010)."""
     pair = np.stack((curves_a, curves_b), axis=0)
     if remove_offset:
         pair = pair - np.mean(pair, axis=2, keepdims=True)
@@ -105,7 +107,7 @@ def compute_crp_deviation_phase(cycles_hilbert_phase: FloatArray) -> dict[str, f
 
 
 def compute_mean_crp_curve(cycles_hilbert_phase: FloatArray) -> dict[str, FloatArray]:
-    """Compute per-trial circular-mean CRP curve (M,) for each pair (left leg) for between-subject DP."""
+    """Compute the trial circular mean CRP curve for each left-leg pair."""
     curves: dict[str, FloatArray] = {}
     for pair_name, (l_a, l_b), _ in CRP_JOINT_PAIRS:
         diff = cycles_hilbert_phase[:, :, l_a] - cycles_hilbert_phase[:, :, l_b]
@@ -114,7 +116,7 @@ def compute_mean_crp_curve(cycles_hilbert_phase: FloatArray) -> dict[str, FloatA
 
 
 def compute_between_subject_dp(mean_crp_curves: list[dict[str, FloatArray]]) -> dict[str, float]:
-    """Compute between-subject circular SD (DP in deg) across a list of subjects' mean CRP curves."""
+    """Compute between-subject circular SD in degrees from mean CRP curves."""
     return {k: v[0] for k, v in compute_between_subject_dp_stats(mean_crp_curves).items()}
 
 

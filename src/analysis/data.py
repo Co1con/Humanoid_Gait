@@ -1,5 +1,7 @@
 """Data loading, filtering, Hilbert phase extraction, and RHS cycle slicing for gait analysis."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -58,7 +60,9 @@ def load_gait_events(mat_path: str | Path) -> tuple[NDArray[np.int64], NDArray[n
     return _local_indices(events.RHS), _local_indices(events.RTO)
 
 
-def load_csv_trajectory(csv_path: str | Path, grade: int) -> tuple[FloatArray, FloatArray, FloatArray]:
+def load_csv_trajectory(
+    csv_path: str | Path, grade: int
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Load time (T,), lower-limb joints (T, 12), and detrended pelvis aux channels (T, 3)."""
     rows = np.loadtxt(csv_path, delimiter=",", skiprows=1, dtype=float)
     time = rows[:, 0]
@@ -78,7 +82,7 @@ def compute_angular_velocity(
     cutoff_hz: float = BUTTER_CUTOFF_HZ,
     order: int = BUTTER_ORDER,
 ) -> FloatArray:
-    """Compute zero-phase Butterworth filtered angular velocities via second-order differentiation."""
+    """Compute angular velocities with second-order differences and zero-phase filtering."""
     dt = float(np.median(np.diff(time)))
     fs = 1.0 / dt
     nyq = 0.5 * fs
@@ -133,7 +137,7 @@ def extract_trial_cycles(
     n_points: int = RESAMPLE_POINTS,
     piecewise_rto: bool = False,
 ) -> TrialCycles:
-    """Load one trial, compute velocities and Hilbert phases on the full series, and slice by RHS."""
+    """Compute velocities and Hilbert phases before slicing a trial by right heel strikes."""
     time, joints, aux = load_csv_trajectory(csv_path, grade)
     rhs, rto = load_gait_events(mat_path)
     rhs = rhs[rhs < len(time)]

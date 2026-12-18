@@ -49,13 +49,17 @@ def plot_symmetry_diagnostics(
     out_dir: Path,
 ) -> None:
     """Plot bilateral anti-phase symmetry (BAS) and L/R ROM ratio across 6 flat speeds."""
-    flat_rows = [r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS]
+    flat_rows = [
+        r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS
+    ]
 
     for suffix, ylabel, ylim, fname in (
         ("bas", "BAS (bilateral waveform symmetry)", (-0.10, 1.05), "bas_by_speed"),
         ("rom_ratio", "L/R ROM ratio (amplitude symmetry)", (0.45, 1.04), "rom_ratio_by_speed"),
     ):
-        fig, axes = plt.subplots(2, 3, figsize=(10.2, 5.8), sharex=True, sharey=True, constrained_layout=True)
+        fig, axes = plt.subplots(
+            2, 3, figsize=(10.2, 5.8), sharex=True, sharey=True, constrained_layout=True
+        )
         for idx, (ax, jname) in enumerate(zip(axes.flat, ORDERED_JOINTS)):
             mat = build_subject_speed_matrix(flat_rows, subjects, f"{jname}_{suffix}")
             plot_speed_trajectories_panel(
@@ -82,12 +86,16 @@ def plot_cmc_diagnostics(
     out_dir: Path,
 ) -> None:
     """Plot Within vs Between CMC, Leave-One-Out CMC, and all 6 speeds 12-subject waveforms."""
-    flat_rows = [r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS]
+    flat_rows = [
+        r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS
+    ]
     x = np.arange(len(FLAT_SPEEDS), dtype=float)
     xw, xr = x[:3], x[3:]
 
     # 1. Within-CMC (12 subject lines + mean) vs Between-CMC (rm & std).
-    fig, axes = plt.subplots(2, 3, figsize=(10.4, 6.0), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(10.4, 6.0), sharex=True, sharey=True, constrained_layout=True
+    )
     for idx, (ax, jname) in enumerate(zip(axes.flat, ORDERED_JOINTS)):
         mat_w = build_subject_speed_matrix(flat_rows, subjects, f"{jname}_cmc_within_rm")
         plot_speed_trajectories_panel(
@@ -98,18 +106,44 @@ def plot_cmc_diagnostics(
             ylim=(0.15, 1.04),
             show_walk_run_labels=(idx < 3),
         )
-        b_rm = np.array([between_cmc_by_speed.get(sp, {}).get(jname, (np.nan, np.nan))[1] for sp in FLAT_SPEEDS])
-        b_std = np.array([between_cmc_by_speed.get(sp, {}).get(jname, (np.nan, np.nan))[0] for sp in FLAT_SPEEDS])
-        plot_walk_run_segmented(
-            ax, xw, b_rm[:3], xr, b_rm[3:], color=BLUE, lw=2.1, ls="--", marker="s", ms=4.5,
-            label="Between-CMC (rm)" if idx == 0 else None, zorder=5,
+        b_rm = np.array(
+            [between_cmc_by_speed.get(sp, {}).get(jname, (np.nan, np.nan))[1] for sp in FLAT_SPEEDS]
+        )
+        b_std = np.array(
+            [between_cmc_by_speed.get(sp, {}).get(jname, (np.nan, np.nan))[0] for sp in FLAT_SPEEDS]
         )
         plot_walk_run_segmented(
-            ax, xw, b_std[:3], xr, b_std[3:], color=ORANGE, lw=1.9, ls=":", marker="^", ms=4.5,
-            label="Between-CMC (std)" if idx == 0 else None, zorder=5,
+            ax,
+            xw,
+            b_rm[:3],
+            xr,
+            b_rm[3:],
+            color=BLUE,
+            lw=2.1,
+            ls="--",
+            marker="s",
+            ms=4.5,
+            label="Between-CMC (rm)" if idx == 0 else None,
+            zorder=5,
+        )
+        plot_walk_run_segmented(
+            ax,
+            xw,
+            b_std[:3],
+            xr,
+            b_std[3:],
+            color=ORANGE,
+            lw=1.9,
+            ls=":",
+            marker="^",
+            ms=4.5,
+            label="Between-CMC (std)" if idx == 0 else None,
+            zorder=5,
         )
         if idx == 0:
-            ax.plot([], [], color="#111111", lw=2.3, marker="o", ms=5.0, label="Within-CMC (rm, mean)")
+            ax.plot(
+                [], [], color="#111111", lw=2.3, marker="o", ms=5.0, label="Within-CMC (rm, mean)"
+            )
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper center", ncol=3)
     fig.supxlabel("Treadmill speed (km/h)", fontsize=10.8)
@@ -117,7 +151,9 @@ def plot_cmc_diagnostics(
     save_figure(fig, out_dir / "cmc_within_vs_between")
 
     # 2. Leave-One-Out CMC(rm) per subject across 6 speeds.
-    fig, axes = plt.subplots(2, 3, figsize=(10.2, 5.8), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(10.2, 5.8), sharex=True, sharey=True, constrained_layout=True
+    )
     for idx, (ax, jname) in enumerate(zip(axes.flat, ORDERED_JOINTS)):
         mat_loo = build_subject_speed_matrix(loo_cmc_rows, subjects, f"{jname}_loo_cmc_rm")
         plot_speed_trajectories_panel(
@@ -135,7 +171,11 @@ def plot_cmc_diagnostics(
 
     # 3. All 6 speeds: 12-subject centered angle waveforms.
     for sp in FLAT_SPEEDS:
-        curves = [q for (_, speed, grade), q in sorted(mean_q_by_key.items()) if speed == sp and grade == 0]
+        curves = [
+            q
+            for (_, speed, grade), q in sorted(mean_q_by_key.items())
+            if speed == sp and grade == 0
+        ]
         if not curves:
             continue
         fig, axes = plt.subplots(2, 3, figsize=(10.0, 5.8), sharex=True, constrained_layout=True)
@@ -151,7 +191,9 @@ def plot_cmc_diagnostics(
             ax.fill_between(phase, mean - sd, mean + sd, color=TIER_COLORS[jname], alpha=0.16, lw=0)
             ax.plot(phase, q_deg.T, color=TIER_COLORS[jname], alpha=0.30, lw=1.0)
             ax.plot(phase, mean, color="#111111", lw=2.3)
-            ax.set_title(f"{joint_label(jname)}\nCMC(rm)={cmc_rm:.3f}, std={cmc_std:.3f}", fontsize=10.0)
+            ax.set_title(
+                f"{joint_label(jname)}\nCMC(rm)={cmc_rm:.3f}, std={cmc_std:.3f}", fontsize=10.0
+            )
             ax.set(xlim=(0.0, 100.0), xticks=[0, 25, 50, 75, 100])
             ax.grid(True)
         gait_name = "Walk" if sp <= 5 else "Run"
@@ -168,11 +210,15 @@ def plot_dp_diagnostics(
     subjects: list[str],
     out_dir: Path,
 ) -> None:
-    """Plot 2x3 Small Multiples of within-subject DP (°) and Between-Subject DP (°) with bootstrap CI."""
-    flat_rows = [r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS]
+    """Plot within- and between-subject DP in degrees with bootstrap intervals."""
+    flat_rows = [
+        r for r in per_trial_rows if int(r["grade"]) == 0 and int(r["speed_kph"]) in FLAT_SPEEDS
+    ]
 
     # 1. 2x3 Small Multiples: per-subject trajectories + group mean ± SD (Walk/Run disconnected).
-    fig, axes = plt.subplots(2, 3, figsize=(10.6, 6.0), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(
+        2, 3, figsize=(10.6, 6.0), sharex=True, sharey=True, constrained_layout=True
+    )
     y_max = 0.0
     mats: list[FloatArray] = []
     for p_name, _, _, _ in CORE_DP_PAIRS:
@@ -201,7 +247,10 @@ def plot_dp_diagnostics(
     dodges = np.linspace(-0.15, 0.15, len(CORE_DP_PAIRS))
     max_b = 0.0
     for dodge, (p_name, color, marker, ls) in zip(dodges, CORE_DP_PAIRS):
-        stats = [between_dp_by_speed.get(sp, {}).get(p_name, (np.nan, np.nan, np.nan)) for sp in FLAT_SPEEDS]
+        stats = [
+            between_dp_by_speed.get(sp, {}).get(p_name, (np.nan, np.nan, np.nan))
+            for sp in FLAT_SPEEDS
+        ]
         means = np.array([s[0] for s in stats], dtype=float)
         ci_lo = np.array([s[1] for s in stats], dtype=float)
         ci_hi = np.array([s[2] for s in stats], dtype=float)
@@ -235,8 +284,12 @@ def plot_dp_diagnostics(
             elinewidth=1.4,
         )
     ax.axvline(2.5, color="0.65", ls="--", lw=1.1, zorder=0)
-    ax.text(1.0, 0.96, "Walk", transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=10.0)
-    ax.text(4.0, 0.96, "Run", transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=10.0)
+    ax.text(
+        1.0, 0.96, "Walk", transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=10.0
+    )
+    ax.text(
+        4.0, 0.96, "Run", transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=10.0
+    )
     ax.set_xticks(x, [str(s) for s in FLAT_SPEEDS])
     ax.set_xlim(-0.5, 5.5)
     ax.set_ylim(0.0, max(20.0, max_b * 1.18))

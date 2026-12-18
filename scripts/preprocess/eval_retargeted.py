@@ -1,5 +1,7 @@
 """Batch evaluation, integrity audit, and visualization for M1/M2/M3 retargeting."""
 
+from __future__ import annotations
+
 import argparse
 import os
 import sys
@@ -10,17 +12,17 @@ from typing import Any
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.config import (
     CONDITION_GROUPS,
     CORRUPTED_TRIALS,
     INTERIM_DATA_DIR,
-    OUTPUTS_DIR,
+    PREPROCESS_OUTPUT_DIR,
     RAW_DATA_DIR,
     DiscoveredTrial,
     discover_locomotion_trials,
+    ensure_dir,
     write_dict_csv,
 )
 from src.preprocess.common import G1KinematicsHelper
@@ -37,9 +39,12 @@ from src.preprocess.plotting import (
     plot_retarget_waveforms,
 )
 
-DEFAULT_OUTPUT_DIR = OUTPUTS_DIR / "preprocess"
 ALL_METHODS = ("m1", "m2", "m3")
-METHOD_LABELS = {"m1": "M1 (Geometric IK)", "m2": "M2 (CoM+Contact QP)", "m3": "M3 (Morphing TrajOpt)"}
+METHOD_LABELS = {
+    "m1": "M1 (Geometric IK)",
+    "m2": "M2 (CoM+Contact QP)",
+    "m3": "M3 (Morphing TrajOpt)",
+}
 TOP_OUTLIER_METRICS = ("skating_mps", "penetration_peak_mm", "acceleration_rms", "mpjpe_mm")
 
 _WORKER_G1: G1KinematicsHelper | None = None
@@ -63,11 +68,6 @@ def _eval_one(
     metrics["method"] = method
     metrics["csv_name"] = trial.csv_name
     return method, trial, metrics, mean_q, mean_dq
-
-
-def _write_csv(path: Path, fieldnames: list[str], rows: list[dict[str, Any]]) -> None:
-    """Write a list of dictionaries to CSV with UTF-8 encoding."""
-    write_dict_csv(path, rows, fieldnames=fieldnames)
 
 
 def _summarize_by_condition(
@@ -120,7 +120,11 @@ def _compute_consistency_rows(
                 for (m, _, v, g), arr in curves_q.items()
                 if m == method and v == vel and g == grade and np.isfinite(arr).all()
             ]
-            std_deg = compute_cross_subject_std(np.stack(subj_curves, axis=0)) if len(subj_curves) >= 2 else float("nan")
+            std_deg = (
+                compute_cross_subject_std(np.stack(subj_curves, axis=0))
+                if len(subj_curves) >= 2
+                else float("nan")
+            )
             rows.append(
                 {
                     "condition_group": group,
@@ -154,7 +158,8 @@ def _write_markdown_report(
     )
     if excluded:
         lines.append(
-            f"- Excluded corrupted source trials: {', '.join(f'`{name}`' for name in sorted(set(excluded)))}"
+            "- Excluded corrupted source trials: "
+            f"{', '.join(f'`{name}`' for name in sorted(set(excluded)))}"
         )
     for flag in ("finite_ok", "monotonic_time_ok", "unit_quat_ok", "frame_match_ok"):
         bad = sum(not r[flag] for r in records)
@@ -183,9 +188,7 @@ def _write_markdown_report(
         header = "| Metric | " + " | ".join(m.upper() for m in methods) + " |"
         sep = "| :--- | " + " | ".join(":---:" for _ in methods) + " |"
         lines.extend([header, sep])
-        by_method = {
-            r["method"]: r for r in summary_rows if r["condition_group"] == group
-        }
+        by_method = {r["method"]: r for r in summary_rows if r["condition_group"] == group}
         for key, label in SUMMARY_METRIC_LABELS.items():
             cells = []
             for method in methods:
@@ -224,7 +227,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw-dir", type=Path, default=RAW_DATA_DIR)
     parser.add_argument("--processed-dir", type=Path, default=INTERIM_DATA_DIR)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--output-dir", type=Path, default=PREPROCESS_OUTPUT_DIR)
     parser.add_argument(
         "--methods",
         nargs="+",
@@ -295,8 +298,7 @@ def main() -> None:
 
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker) as pool:
         futures = [
-            pool.submit(_eval_one, method, trial, args.processed_dir)
-            for method, trial in tasks
+            pool.submit(_eval_one, method, trial, args.processed_dir) for method, trial in tasks
         ]
         for idx, future in enumerate(as_completed(futures), start=1):
             method, trial, metrics, mean_q, mean_dq = future.result()
@@ -310,22 +312,14 @@ def main() -> None:
                 )
 
     records.sort(key=lambda r: (r["method"], r["subject"], r["speed_kph"], r["grade"]))
-    args.output_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(args.output_dir)
 
     # Export tables
-    _write_csv(args.output_dir / "metrics_per_trial.csv", list(records[0].keys()), records)
+    write_dict_csv(args.output_dir / "metrics_per_trial.csv", records)
     summary_rows = _summarize_by_condition(records, methods)
-    _write_csv(
-        args.output_dir / "summary_by_condition.csv",
-        list(summary_rows[0].keys()),
-        summary_rows,
-    )
+    write_dict_csv(args.output_dir / "summary_by_condition.csv", summary_rows)
     consistency_rows = _compute_consistency_rows(curves_q, methods)
-    _write_csv(
-        args.output_dir / "cross_subject_consistency.csv",
-        list(consistency_rows[0].keys()),
-        consistency_rows,
-    )
+    write_dict_csv(args.output_dir / "cross_subject_consistency.csv", consistency_rows)
     _write_markdown_report(
         args.output_dir / "report.md",
         records,

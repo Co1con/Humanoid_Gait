@@ -1,5 +1,7 @@
 """Verify a retargeted G1 trajectory with MuJoCo metrics or passive playback."""
 
+from __future__ import annotations
+
 import argparse
 import sys
 import time
@@ -8,18 +10,9 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-CAMERA_DISTANCE = 2.5
-CAMERA_AZIMUTH = 125
-CAMERA_ELEVATION = -15
-COLLISION_GEOM_GROUP = 3
-IDLE_REFRESH_SECONDS = 0.03
-SUPPORTED_METHODS = ("m1", "m2", "m3")
-SUPPORTED_VELOCITIES = (3, 4, 5, 6, 7, 8)
-SUPPORTED_GRADES = (0, 5, 10)
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.config import INTERIM_DATA_DIR, PROCESSED_DATA_DIR
+from src.config import FLAT_SPEEDS, INTERIM_DATA_DIR, PROCESSED_DATA_DIR
 from src.preprocess.common import (
     METRIC_LABELS,
     G1KinematicsHelper,
@@ -27,6 +20,14 @@ from src.preprocess.common import (
     load_retargeted_csv,
 )
 from src.preprocess.loader import FloatArray
+
+CAMERA_DISTANCE = 2.5
+CAMERA_AZIMUTH = 125
+CAMERA_ELEVATION = -15
+COLLISION_GEOM_GROUP = 3
+IDLE_REFRESH_SECONDS = 0.03
+SUPPORTED_METHODS = ("m1", "m2", "m3")
+SUPPORTED_GRADES = (0, 5, 10)
 
 
 def _play(rows: FloatArray, g1: G1KinematicsHelper) -> None:
@@ -67,7 +68,7 @@ def main() -> None:
         "--vel",
         type=int,
         default=4,
-        choices=SUPPORTED_VELOCITIES,
+        choices=FLAT_SPEEDS,
         help="Speed in km/h (default: 4)",
     )
     parser.add_argument(
@@ -81,7 +82,8 @@ def main() -> None:
         "--method",
         default=None,
         choices=SUPPORTED_METHODS,
-        help="Optional interim method under dataset/interim/Sxx/ (default: play dataset/processed/)",
+        help="Optional interim method under dataset/interim/Sxx/ "
+        "(default: play dataset/processed/)",
     )
     parser.add_argument("--headless", action="store_true", help="Print metrics without a viewer")
     args = parser.parse_args()

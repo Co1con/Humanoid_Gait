@@ -1,7 +1,7 @@
 """Train one SD-EPHS stage. Reuse the same run name and speeds for both stages.
 
-    python scripts/modeling/sd_ephs/run_train.py --run-name pair --stage teacher --speeds 4 7
-    python scripts/modeling/sd_ephs/run_train.py --run-name pair --stage student --speeds 4 7
+python scripts/modeling/sd_ephs/run_train.py --run-name pair --stage teacher --speeds 4 7
+python scripts/modeling/sd_ephs/run_train.py --run-name pair --stage student --speeds 4 7
 """
 
 from __future__ import annotations
@@ -12,22 +12,33 @@ from pathlib import Path
 
 import torch
 
+# Direct execution requires the project root on sys.path.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import OUTPUTS_DIR
+from src.config import MODELING_OUTPUT_DIR, ensure_dir
 from src.modeling.sd_ephs.data import FLAT_SPEEDS, load_gait_data
-from src.modeling.sd_ephs.train_utils import TrainingConfig, train_student, train_teacher
+from src.modeling.sd_ephs.train_utils import (
+    TrainingConfig,
+    train_student,
+    train_teacher,
+)
 
 
 def parse_args() -> argparse.Namespace:
     defaults = TrainingConfig()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--run-name", required=True, help="Directory name under outputs/modeling/sd_ephs")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--run-name", required=True, help="Directory name under outputs/modeling/sd_ephs"
+    )
     parser.add_argument("--stage", required=True, choices=("teacher", "student"))
     parser.add_argument("--speeds", nargs="+", type=int, choices=FLAT_SPEEDS, default=FLAT_SPEEDS)
-    parser.add_argument("--teacher-ckpt", type=Path, help="Defaults to this run's teacher_checkpoint.pt")
+    parser.add_argument(
+        "--teacher-ckpt", type=Path, help="Defaults to this run's teacher_checkpoint.pt"
+    )
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=defaults.seed)
     parser.add_argument("--batch-size", type=int, default=defaults.batch_size)
@@ -48,12 +59,14 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if Path(args.run_name).name != args.run_name or args.run_name in ("", ".", ".."):
         parser.error("--run-name must be a single directory name.")
-    args.output_dir = OUTPUTS_DIR / "modeling" / "sd_ephs" / args.run_name
+    args.output_dir = MODELING_OUTPUT_DIR / "sd_ephs" / args.run_name
     if args.stage == "student":
         if args.teacher_ckpt is None:
             args.teacher_ckpt = args.output_dir / "teacher_checkpoint.pt"
         if not args.teacher_ckpt.is_file():
-            parser.error(f"No teacher at {args.teacher_ckpt}; supply --teacher-ckpt or train Stage 1 first.")
+            parser.error(
+                f"No teacher at {args.teacher_ckpt}; supply --teacher-ckpt or train Stage 1 first."
+            )
     elif args.teacher_ckpt is not None:
         parser.error("--teacher-ckpt applies only to --stage student.")
     return args
@@ -62,13 +75,23 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     config = TrainingConfig(
-        teacher_epochs=args.teacher_epochs, energy_epochs=args.energy_epochs, rhythm_epochs=args.rhythm_epochs,
-        batch_size=args.batch_size, lr=args.lr, seed=args.seed,
-        score_weight=args.score_weight, orbit_weight=args.orbit_weight, tangent_weight=args.tangent_weight,
-        critical_weight=args.critical_weight, gradient_margin=args.gradient_margin, gamma=args.gamma,
-        sigma_min=args.sigma_min, sigma_max=args.sigma_max,
+        teacher_epochs=args.teacher_epochs,
+        energy_epochs=args.energy_epochs,
+        rhythm_epochs=args.rhythm_epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        seed=args.seed,
+        score_weight=args.score_weight,
+        orbit_weight=args.orbit_weight,
+        tangent_weight=args.tangent_weight,
+        critical_weight=args.critical_weight,
+        gradient_margin=args.gradient_margin,
+        gamma=args.gamma,
+        sigma_min=args.sigma_min,
+        sigma_max=args.sigma_max,
     )
     data = load_gait_data(tuple(args.speeds))
+    ensure_dir(args.output_dir)
     if args.stage == "teacher":
         checkpoint = train_teacher(data, args.output_dir, config, args.device)
     else:

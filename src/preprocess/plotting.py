@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +11,12 @@ import matplotlib as mpl
 mpl.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 from scipy.interpolate import CubicSpline
 
 from src.config import CONDITION_GROUPS
+from src.plotting import BLUE, GREEN, ORANGE, PUB_STYLE, save_figure
 from src.preprocess.loader import FloatArray
 
 __all__ = [
@@ -22,30 +26,10 @@ __all__ = [
     "plot_retarget_waveforms",
 ]
 
-_STYLE = {
-    "font.family": "sans-serif",
-    "font.sans-serif": ["DejaVu Sans", "Arial"],
-    "font.size": 10.5,
-    "axes.titlesize": 11.0,
-    "axes.labelsize": 10.5,
-    "axes.spines.top": False,
-    "axes.spines.right": False,
-    "axes.linewidth": 1.2,
-    "axes.axisbelow": True,
-    "xtick.labelsize": 9.5,
-    "ytick.labelsize": 9.5,
-    "legend.fontsize": 9.5,
-    "legend.frameon": False,
-    "figure.labelsize": 10.5,
-    "grid.alpha": 0.25,
-    "grid.linewidth": 0.6,
-    "lines.linewidth": 2.2,
-    "svg.fonttype": "none",
-}
 _METHODS = {
-    "m1": ("M1 (IK)", "#0072B2", "o"),
-    "m2": ("M2 (QP)", "#D55E00", "s"),
-    "m3": ("M3 (TrajOpt)", "#009E73", "D"),
+    "m1": ("M1 (IK)", BLUE, "o"),
+    "m2": ("M2 (QP)", ORANGE, "s"),
+    "m3": ("M3 (TrajOpt)", GREEN, "D"),
 }
 _METRICS = (
     ("mpjpe_mm", "MPJPE (mm)"),
@@ -65,17 +49,14 @@ _JOINTS = (
 )
 
 
-def _save_figure(fig: mpl.figure.Figure, output_stem: Path) -> None:
-    """Write both formats and release the figure even if saving fails."""
-    try:
-        output_stem.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_stem.with_suffix(".png"), dpi=300)
-        fig.savefig(output_stem.with_suffix(".svg"))
-    finally:
-        plt.close(fig)
-
-
-def _panel_grid(methods, columns, size, *, points=False, phase=False):
+def _panel_grid(
+    methods: tuple[str, ...],
+    columns: int,
+    size: tuple[float, float],
+    *,
+    points: bool = False,
+    phase: bool = False,
+) -> tuple[Figure, np.ndarray]:
     """Reserve a layout row for the legend, including on older Matplotlib."""
     fig = plt.figure(figsize=size, constrained_layout=True)
     grid = fig.add_gridspec(3, columns, height_ratios=[0.14, 1, 1])
@@ -105,7 +86,7 @@ def plot_retarget_metrics(
     rows = {(r["condition_group"], r["method"]): r for r in summary_rows}
     groups = tuple(CONDITION_GROUPS)
     x = np.arange(len(groups))
-    with mpl.rc_context(_STYLE):
+    with mpl.rc_context(PUB_STYLE):
         fig, axes = _panel_grid(methods, 4, (11.8, 5.4), points=True)
         for ax, (key, title) in zip(axes.flat, _METRICS):
             for i, method in enumerate(methods):
@@ -122,10 +103,11 @@ def plot_retarget_metrics(
             ax.set_xticks(x, ["Walk\nFlat", "Walk\nIncline", "Run"])
             ax.set_xlim(-0.5, len(groups) - 0.5)
             ax.grid(axis="y")
-        _save_figure(fig, output_stem)
+        save_figure(fig, output_stem)
 
 
-def _joint_panels(axes):
+def _joint_panels(axes: np.ndarray) -> Iterator[tuple[Axes, int, int, int]]:
+    """Label each panel and yield its trial and joint indices."""
     for row, (speed, grade, trial) in enumerate(_TRIALS):
         for col, (joint, name) in enumerate(_JOINTS):
             ax = axes[row, col]
@@ -144,7 +126,7 @@ def plot_retarget_waveforms(
     output_stem: Path,
 ) -> None:
     """Plot sagittal angles and per-method ranges of motion in degrees."""
-    with mpl.rc_context(_STYLE):
+    with mpl.rc_context(PUB_STYLE):
         fig, axes = _panel_grid(methods, 3, (9.6, 5.4))
         for ax, speed, grade, joint in _joint_panels(axes):
             ranges = []
@@ -170,7 +152,7 @@ def plot_retarget_waveforms(
             ax.set_xlim(0, 100)
         fig.supxlabel("Gait cycle (%)")
         fig.supylabel("Joint angle (°)")
-        _save_figure(fig, output_stem)
+        save_figure(fig, output_stem)
 
 
 def plot_retarget_phase_portraits(
@@ -181,7 +163,7 @@ def plot_retarget_phase_portraits(
     output_stem: Path,
 ) -> None:
     """Draw periodic angle–velocity loops starting at right heel strike."""
-    with mpl.rc_context(_STYLE):
+    with mpl.rc_context(PUB_STYLE):
         fig, axes = _panel_grid(methods, 3, (9.6, 5.6), phase=True)
         for ax, speed, grade, joint in _joint_panels(axes):
             for method in methods:
@@ -204,7 +186,7 @@ def plot_retarget_phase_portraits(
                         markeredgewidth=0.8, markeredgecolor="white")
         fig.supxlabel("Joint angle (°)")
         fig.supylabel("Angular velocity (°/s)")
-        _save_figure(fig, output_stem)
+        save_figure(fig, output_stem)
 
 
 def plot_retarget_heatmaps(
@@ -225,7 +207,7 @@ def plot_retarget_heatmaps(
     subject_index = {name: i for i, name in enumerate(subjects)}
     condition_index = {pair: i for i, pair in enumerate(conditions)}
     n = len(methods)
-    with mpl.rc_context(_STYLE):
+    with mpl.rc_context(PUB_STYLE):
         fig, axes = plt.subplots(
             2, n + 1, figsize=(1.6 + n * max(3.1, 0.32 * len(labels)),
                                max(5.4, 1.6 + 0.38 * len(subjects))),
@@ -271,4 +253,4 @@ def plot_retarget_heatmaps(
             bar = fig.colorbar(image, cax=axes[row, -1])
             bar.outline.set_visible(False)
             bar.solids.set_rasterized(False)
-        _save_figure(fig, output_stem)
+        save_figure(fig, output_stem)
