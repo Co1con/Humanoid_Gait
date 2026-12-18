@@ -20,7 +20,7 @@ class SDEPHSPlannerCfg(BaseGaitPlannerCfg):
     checkpoint_path: str = "outputs/modeling/sd_ephs/flat_all_speed_w2r/student_checkpoint.pt"
     num_envs: int | None = None
     k_cpl: float = 0.35
-    joint_signs: tuple[float, float, float, float] = (-1.0, 1.0, -1.0, 1.0)
+    joint_signs: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
     hip_offset: float = 0.0
     knee_offset: float = 0.0
 
