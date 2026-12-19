@@ -43,7 +43,7 @@ mlruns/
 runs/
 logs/
 tmp/
-events.out.tfevents.*
+# events.out.tfevents.*
 
 # ==============================================================================
 # OS & IDE Files
