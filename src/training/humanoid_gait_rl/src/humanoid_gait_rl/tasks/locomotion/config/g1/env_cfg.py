@@ -54,6 +54,7 @@ class G1SDEPHSFlatEnvCfg(G1BaselineFlatEnvCfg):
         self.rewards.planner_tracking = RewTerm(
             func=mdp.planner_joint_tracking,
             weight=0.5,
-            params={**planner, "joint_names": _PLANNER_JOINTS, "sigma_sq": 0.1},
+            params={**planner, "joint_names": _PLANNER_JOINTS, "sigma_sq": 0.05},
         )
+        self.observations.policy.planner_joint_ref = ObsTerm(func=mdp.planner_joint_reference, params=planner)
         self.observations.critic.planner_joint_ref = ObsTerm(func=mdp.planner_joint_reference, params=planner)
