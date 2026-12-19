@@ -1,1 +1,12 @@
-"""Deploy: policy export, sim-to-sim verification, and hardware deployment interfaces."""
+"""MuJoCo sim-to-sim policy deployment."""
+
+from .commands import CommandHandler, SDEPHSCommandHandler, resolve_command_handler
+from .mujoco_sim import G1MujocoDeployer, resolve_run_dir
+
+__all__ = [
+    "CommandHandler",
+    "SDEPHSCommandHandler",
+    "resolve_command_handler",
+    "G1MujocoDeployer",
+    "resolve_run_dir",
+]
