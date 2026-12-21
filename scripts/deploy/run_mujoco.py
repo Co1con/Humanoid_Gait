@@ -22,7 +22,9 @@ def main() -> None:
     parser.add_argument("--wz", type=float, default=0.0, help="Yaw rate in rad/s")
     parser.add_argument("--headless", action="store_true", help="Run without a viewer")
     parser.add_argument(
-        "--duration", type=float, help="Seconds to run (default: unlimited viewer, 10 headless)"
+        "--duration",
+        type=float,
+        help="Seconds to run (default: unlimited viewer, 10 headless)",
     )
     parser.add_argument("--base-dir", type=Path, default=TRAINING_DIR, help="Training root")
     parser.add_argument("--xml", type=Path, default=G1_XML_PATH, help="G1 robot XML")

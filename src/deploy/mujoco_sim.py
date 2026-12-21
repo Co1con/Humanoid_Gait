@@ -1,11 +1,14 @@
 """Deploy a Newton-trained Unitree G1 policy in MuJoCo."""
 
+import importlib.util
 import math
 import re
+import sys
 import time
 from collections import deque
+from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import mujoco
 import numpy as np
@@ -14,8 +17,13 @@ import torch
 from src.config import G1_XML_PATH, OUTPUTS_DIR
 
 from .commands import resolve_command_handler
+from .hud import GaitHudOverlay
+
+if TYPE_CHECKING:
+    from humanoid_gait_rl.planners.sd_ephs import SDEPHSPlanner
 
 TRAINING_DIR = OUTPUTS_DIR / "training"
+CONTACT_THRESHOLD_N = 5.0
 
 # Newton MJWarp depth-first order, shared by observations and actions.
 POLICY_JOINT_NAMES = (
@@ -126,6 +134,18 @@ def _build_model(xml_path: Path, joints: dict[str, _JointConfig]) -> mujoco.MjMo
     return spec.compile()
 
 
+def build_reference_planner(device: str) -> "SDEPHSPlanner":
+    """Build a single-environment SD-EPHS planner on the requested device."""
+    if importlib.util.find_spec("humanoid_gait_rl") is None:
+        training_src = Path(__file__).resolve().parents[1] / "training"
+        sys.path.insert(0, str(training_src / "humanoid_gait_rl" / "src"))
+    from humanoid_gait_rl.planners.sd_ephs import SDEPHSPlannerCfg
+
+    # The phase table is built before the planner calls .to(device).
+    with torch.device(device):
+        return SDEPHSPlannerCfg(num_envs=1).build(device)
+
+
 class G1MujocoDeployer:
     """Run a 50 Hz G1 policy with 400 Hz joint PD control."""
 
@@ -142,6 +162,15 @@ class G1MujocoDeployer:
         self.command_handler = resolve_command_handler(self.task_name)
         policy_path = self.run_dir / "exported" / "policy.pt"
         self.policy = torch.jit.load(str(policy_path), map_location="cpu").eval()
+        self.obs_dim = next((p.shape[1] for p in self.policy.parameters() if p.ndim == 2), None)
+        if self.obs_dim not in (125, 129):
+            raise ValueError(f"Expected 125 or 129 policy inputs, got {self.obs_dim}")
+
+        self.planner = None
+        self._reference = np.zeros(self.obs_dim - 125, dtype=np.float32)
+        if self.obs_dim == 129:
+            self._planner_device = "cuda" if torch.cuda.is_available() else "cpu"
+            self.planner = build_reference_planner(self._planner_device)
 
         joints = {
             name: cfg
@@ -152,6 +181,10 @@ class G1MujocoDeployer:
         self.model = _build_model(Path(xml_path), joints)
         self.data = mujoco.MjData(self.model)
         self.control_dt = self.control_decimation * self.model.opt.timestep
+        self._velocity_alpha = 1 - math.exp(-self.control_dt / 0.25)
+        self._ground = self.model.geom("ground").id
+        self._left_foot = self._foot_geom_ids("left")
+        self._right_foot = self._foot_geom_ids("right")
         self.kp = np.array([cfg.kp for cfg in joints.values()])
         self.kd = np.array([cfg.kd for cfg in joints.values()])
         self.effort_limit = np.array([cfg.effort_limit for cfg in joints.values()])
@@ -159,6 +192,11 @@ class G1MujocoDeployer:
 
         ids = [self.model.joint(name).id for name in POLICY_JOINT_NAMES]
         self._qpos = self.model.jnt_qposadr[ids]
+        self._hip_knee_qpos = [
+            self.model.joint(f"{side}_{joint}_joint").qposadr[0]
+            for side in ("left", "right")
+            for joint in ("hip_pitch", "knee")
+        ]
         self._qvel = self.model.jnt_dofadr[ids]
         self._ctrl = [self.model.actuator(name).id for name in POLICY_JOINT_NAMES]
         self._base = self.data.joint("floating_base_joint")
@@ -168,6 +206,81 @@ class G1MujocoDeployer:
         self.tau = np.zeros(len(joints))
         self.reset()
 
+    def _foot_geom_ids(self, side: str) -> set[int]:
+        """Resolve the collision geoms for one foot at startup."""
+        pattern = f"{side}_foot*_collision"
+        ids = {i for i in range(self.model.ngeom) if fnmatchcase(self.model.geom(i).name, pattern)}
+        if not ids:
+            raise ValueError(f"No collision geoms matching {pattern}")
+        return ids
+
+    def foot_normal_forces(self) -> tuple[float, float]:
+        """Sum positive ground normal forces per foot in newtons, left then right."""
+        left = right = 0.0
+        force = np.empty(6)
+        for i, contact in enumerate(self.data.contact[: self.data.ncon]):
+            if contact.geom1 == self._ground:
+                foot = contact.geom2
+            elif contact.geom2 == self._ground:
+                foot = contact.geom1
+            else:
+                continue
+            if foot not in self._left_foot and foot not in self._right_foot:
+                continue
+            mujoco.mj_contactForce(self.model, self.data, i, force)
+            normal = max(0.0, float(force[0]))
+            if foot in self._left_foot:
+                left += normal
+            else:
+                right += normal
+        return left, right
+
+    def foot_air_states(self) -> tuple[bool, bool, bool]:
+        """Return left air, right air and flight using a 5 N normal force threshold."""
+        left, right = self.foot_normal_forces()
+        left_air = left <= CONTACT_THRESHOLD_N
+        right_air = right <= CONTACT_THRESHOLD_N
+        return left_air, right_air, left_air and right_air
+
+    def hip_knee_angles(self) -> np.ndarray:
+        """Return hip pitch and knee angles in radians, left pair then right pair."""
+        return self.data.qpos[self._hip_knee_qpos]
+
+    @property
+    def reference_angles(self) -> np.ndarray:
+        """Return the latest planner angles in radians, empty for a 125-input policy."""
+        return self._reference.copy()
+
+    @property
+    def forward_speed(self) -> float:
+        """Return unfiltered heading-frame forward speed in m/s."""
+        return self._forward_speed
+
+    @property
+    def yaw(self) -> float:
+        """Return pelvis heading in radians relative to the world x-axis."""
+        return math.atan2(self._rotation[1, 0], self._rotation[0, 0])
+
+    @property
+    def yaw_rate(self) -> float:
+        """Return unfiltered base angular velocity about local z in rad/s."""
+        return float(self._base.qvel[5])
+
+    @property
+    def base_height(self) -> float:
+        """Return base height above ground in meters."""
+        return float(self._base.qpos[2])
+
+    @property
+    def tilt_rad(self) -> float:
+        """Return the angle between the pelvis and world vertical axes."""
+        return math.acos(np.clip(self._rotation[2, 2], -1.0, 1.0))
+
+    @property
+    def fallen(self) -> bool:
+        """Check the training height and tilt termination conditions."""
+        return self.base_height < 0.2 or self._rotation[2, 2] < math.cos(0.8)
+
     def reset(self) -> None:
         """Restore the training pose and clear control history, keeping the command."""
         mujoco.mj_resetData(self.model, self.data)
@@ -175,10 +288,16 @@ class G1MujocoDeployer:
         self.data.qpos[self._qpos] = self.q_default
         self.last_action.fill(0)
         self.tau.fill(0)
+        self._forward_speed = 0.0
+        self.filtered_vx = 0.0
+        self.filtered_wz = 0.0
+        if self.planner is not None:
+            self.planner.reset(torch.tensor([0], device=self._planner_device))
+            self._reference.fill(0)
         mujoco.mj_forward(self.model, self.data)
 
     def _observation(self) -> np.ndarray:
-        """Pack the 125 policy inputs in Newton observation order."""
+        """Pack Newton observations and any bilateral hip and knee references."""
         return np.concatenate(
             (
                 self._base.qvel[3:6] * 0.2,
@@ -188,6 +307,7 @@ class G1MujocoDeployer:
                 self.data.qvel[self._qvel] * 0.05,
                 self.tau * 0.01,
                 self.last_action,
+                self._reference,
             ),
             dtype=np.float32,
         )
@@ -195,6 +315,10 @@ class G1MujocoDeployer:
     @torch.inference_mode()
     def step(self) -> None:
         """Infer one target pose and update saturated torques at every physics step."""
+        if self.planner is not None:
+            cmd = torch.as_tensor(self.command, device=self._planner_device).unsqueeze(0)
+            reference = self.planner.step(cmd[:, 0], cmd[:, 2], self.control_dt)
+            self._reference[:] = reference[0].cpu().numpy()
         obs = torch.from_numpy(self._observation()).unsqueeze(0)
         action = self.policy(obs).squeeze(0).numpy()
         np.clip(action, -5.0, 5.0, out=self.last_action)
@@ -208,6 +332,12 @@ class G1MujocoDeployer:
             mujoco.mj_step(self.model, self.data)
         # mj_step integrates qpos after computing body transforms.
         mujoco.mj_kinematics(self.model, self.data)
+        # Match the yaw-only frame used for forward speed in training.
+        yaw = self.yaw
+        dx, dy = self._base.qvel[:2]
+        self._forward_speed = math.cos(yaw) * dx + math.sin(yaw) * dy
+        self.filtered_vx += self._velocity_alpha * (self._forward_speed - self.filtered_vx)
+        self.filtered_wz += self._velocity_alpha * (self._base.qvel[5] - self.filtered_wz)
 
     def run_headless(self, vx: float, vy: float, wz: float, duration: float) -> dict:
         """Measure tracking at policy ticks until the horizon or a training fall condition."""
@@ -220,13 +350,15 @@ class G1MujocoDeployer:
         while steps * self.control_dt < duration:
             self.step()
             steps += 1
-            # Training measures forward speed in the yaw-only frame.
-            yaw = math.atan2(self._rotation[1, 0], self._rotation[0, 0])
-            dx, dy = self._base.qvel[:2]
-            forward = math.cos(yaw) * dx + math.sin(yaw) * dy
+            forward = self._forward_speed
             height = self._base.qpos[2]
-            totals += (forward, abs(forward - self.command[0]), self._base.qvel[5], height)
-            fallen = height < 0.2 or self._rotation[2, 2] < math.cos(0.8)
+            totals += (
+                forward,
+                abs(forward - self.command[0]),
+                self._base.qvel[5],
+                height,
+            )
+            fallen = self.fallen
             if fallen:
                 break
         mean_vx, vx_mae, mean_wz, mean_height = (totals / steps).tolist()
@@ -271,6 +403,7 @@ class G1MujocoDeployer:
         print("W/S: speed | A/D: yaw | Arrow keys: same | Space: stop | R: reset")
         print(self.command_handler.describe(self.command))
         keys: deque[int] = deque()
+        hud = GaitHudOverlay()
         with viewer.launch_passive(self.model, self.data, key_callback=keys.append) as window:
             with window.lock():
                 window.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
@@ -286,6 +419,17 @@ class G1MujocoDeployer:
                     while keys:
                         self._handle_key(keys.popleft())
                     self.step()
+                    # Flight may last only one control tick.
+                    air = self.foot_air_states()
+                overlay = hud.render(
+                    window.viewport,
+                    self.command_handler.stage(self.command),
+                    (self.command[0], self.command[2]),
+                    (self.filtered_vx, self.filtered_wz),
+                    air,
+                )
+                if overlay is not None:
+                    window.set_images(overlay)
                 window.sync()
                 steps += 1
                 time.sleep(max(0.0, start + steps * self.control_dt - time.perf_counter()))
