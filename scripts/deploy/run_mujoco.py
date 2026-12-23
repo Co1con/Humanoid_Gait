@@ -17,7 +17,9 @@ def main() -> None:
     """Launch interactive playback or report headless tracking metrics."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_path", help=r"Training run, e.g. g1_sdephs/v1 or \g1_sdephs\v1")
-    parser.add_argument("--vx", type=float, default=0.8, help="Forward speed in m/s")
+    parser.add_argument(
+        "--vx", type=float, default=0.0, help="Forward speed in m/s"
+    )
     parser.add_argument("--vy", type=float, default=0.0, help="Lateral speed in m/s")
     parser.add_argument("--wz", type=float, default=0.0, help="Yaw rate in rad/s")
     parser.add_argument("--headless", action="store_true", help="Run without a viewer")
