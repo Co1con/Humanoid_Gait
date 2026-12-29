@@ -1,4 +1,4 @@
-"""Planner-specific velocity commands for policy deployment."""
+"""Velocity commands for policy deployment."""
 
 from abc import ABC, abstractmethod
 
@@ -6,7 +6,7 @@ import numpy as np
 
 
 class CommandHandler(ABC):
-    """Map user inputs to a planner's velocity command."""
+    """Map user inputs to a policy's velocity command."""
 
     name: str
 
@@ -25,7 +25,7 @@ class CommandHandler(ABC):
 
 
 class SDEPHSCommandHandler(CommandHandler):
-    """Forward locomotion and turning commands for SD-EPHS."""
+    """Forward locomotion and turning commands for flat-terrain G1 policies."""
 
     name = "sdephs"
 
@@ -43,7 +43,13 @@ class SDEPHSCommandHandler(CommandHandler):
         return "Run"
 
 
-_HANDLERS = {"g1_sdephs": SDEPHSCommandHandler}
+_HANDLERS = {
+    "g1_baseline": SDEPHSCommandHandler,
+    "g1_heuristic": SDEPHSCommandHandler,
+    "g1_dwl": SDEPHSCommandHandler,
+    "g1_ellipse_phs": SDEPHSCommandHandler,
+    "g1_sdephs": SDEPHSCommandHandler,
+}
 
 
 def resolve_command_handler(task_name: str) -> CommandHandler:

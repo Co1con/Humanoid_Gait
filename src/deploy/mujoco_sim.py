@@ -163,14 +163,19 @@ class G1MujocoDeployer:
         policy_path = self.run_dir / "exported" / "policy.pt"
         self.policy = torch.jit.load(str(policy_path), map_location="cpu").eval()
         self.obs_dim = next((p.shape[1] for p in self.policy.parameters() if p.ndim == 2), None)
-        if self.obs_dim not in (125, 129):
-            raise ValueError(f"Expected 125 or 129 policy inputs, got {self.obs_dim}")
+        if self.obs_dim not in (125, 127, 129):
+            raise ValueError(f"Expected 125, 127, or 129 policy inputs, got {self.obs_dim}")
 
         self.planner = None
-        self._reference = np.zeros(self.obs_dim - 125, dtype=np.float32)
         if self.obs_dim == 129:
             self._planner_device = "cuda" if torch.cuda.is_available() else "cpu"
             self.planner = build_reference_planner(self._planner_device)
+            self._reference = np.zeros(4, dtype=np.float32)
+        else:
+            self._reference = np.empty(0, dtype=np.float32)
+        if self.obs_dim == 127:
+            self._dwl_cycle_time = 0.64
+            self._gait_phase = np.zeros(2, dtype=np.float32)
 
         joints = {
             name: cfg
@@ -248,7 +253,7 @@ class G1MujocoDeployer:
 
     @property
     def reference_angles(self) -> np.ndarray:
-        """Return the latest planner angles in radians, empty for a 125-input policy."""
+        """Return planner angles in radians or an empty array without a planner."""
         return self._reference.copy()
 
     @property
@@ -291,13 +296,16 @@ class G1MujocoDeployer:
         self._forward_speed = 0.0
         self.filtered_vx = 0.0
         self.filtered_wz = 0.0
+        if self.obs_dim == 127:
+            self._step_count = 0
+            self._gait_phase.fill(0)
         if self.planner is not None:
             self.planner.reset(torch.tensor([0], device=self._planner_device))
             self._reference.fill(0)
         mujoco.mj_forward(self.model, self.data)
 
     def _observation(self) -> np.ndarray:
-        """Pack Newton observations and any bilateral hip and knee references."""
+        """Pack proprioception with the optional gait clock or reference angles."""
         return np.concatenate(
             (
                 self._base.qvel[3:6] * 0.2,
@@ -307,7 +315,7 @@ class G1MujocoDeployer:
                 self.data.qvel[self._qvel] * 0.05,
                 self.tau * 0.01,
                 self.last_action,
-                self._reference,
+                self._gait_phase if self.obs_dim == 127 else self._reference,
             ),
             dtype=np.float32,
         )
@@ -315,6 +323,13 @@ class G1MujocoDeployer:
     @torch.inference_mode()
     def step(self) -> None:
         """Infer one target pose and update saturated torques at every physics step."""
+        if self.obs_dim == 127:
+            cycle = self._dwl_cycle_time
+            phase = ((self._step_count * self.control_dt) % cycle) / cycle
+            angle = 2.0 * math.pi * phase
+            vx, vy, wz = map(float, self.command)
+            moving = math.hypot(vx, vy) > 0.1 or abs(wz) > 0.1
+            self._gait_phase[:] = (math.sin(angle), math.cos(angle)) if moving else 0.0
         if self.planner is not None:
             cmd = torch.as_tensor(self.command, device=self._planner_device).unsqueeze(0)
             reference = self.planner.step(cmd[:, 0], cmd[:, 2], self.control_dt)
@@ -338,6 +353,8 @@ class G1MujocoDeployer:
         self._forward_speed = math.cos(yaw) * dx + math.sin(yaw) * dy
         self.filtered_vx += self._velocity_alpha * (self._forward_speed - self.filtered_vx)
         self.filtered_wz += self._velocity_alpha * (self._base.qvel[5] - self.filtered_wz)
+        if self.obs_dim == 127:
+            self._step_count += 1
 
     def run_headless(self, vx: float, vy: float, wz: float, duration: float) -> dict:
         """Measure tracking at policy ticks until the horizon or a training fall condition."""
