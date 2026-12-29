@@ -118,7 +118,7 @@ def _add_scene(spec: mujoco.MjSpec) -> None:
 def _build_model(xml_path: Path, joints: dict[str, _JointConfig]) -> mujoco.MjModel:
     """Compile the unmodified robot XML with direct torque motors."""
     spec = mujoco.MjSpec.from_file(str(xml_path))
-    spec.option.timestep = 0.0025
+    spec.option.timestep = 0.002
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     _add_scene(spec)
     for name, cfg in joints.items():
@@ -147,9 +147,9 @@ def build_reference_planner(device: str) -> "SDEPHSPlanner":
 
 
 class G1MujocoDeployer:
-    """Run a 50 Hz G1 policy with 400 Hz joint PD control."""
+    """Run a 50 Hz G1 policy with 500 Hz joint PD control."""
 
-    control_decimation = 8
+    control_decimation = 10
 
     def __init__(
         self,
@@ -188,6 +188,9 @@ class G1MujocoDeployer:
         self.control_dt = self.control_decimation * self.model.opt.timestep
         self._velocity_alpha = 1 - math.exp(-self.control_dt / 0.25)
         self._ground = self.model.geom("ground").id
+        self._pelvis_id = self.model.body("pelvis").id
+        self._left_foot_body_id = self.model.body("left_ankle_roll_link").id
+        self._right_foot_body_id = self.model.body("right_ankle_roll_link").id
         self._left_foot = self._foot_geom_ids("left")
         self._right_foot = self._foot_geom_ids("right")
         self.kp = np.array([cfg.kp for cfg in joints.values()])
@@ -202,7 +205,7 @@ class G1MujocoDeployer:
         self._qvel = self.model.jnt_dofadr[ids]
         self._ctrl = [self.model.actuator(name).id for name in POLICY_JOINT_NAMES]
         self._base = self.data.joint("floating_base_joint")
-        self._rotation = self.data.body("pelvis").xmat.reshape(3, 3)
+        self._rotation = self.data.xmat[self._pelvis_id].reshape(3, 3)
         self.command = self.command_handler.clip_command(0, 0, 0)
         self.last_action = np.zeros(len(joints), dtype=np.float32)
         self.tau = np.zeros(len(joints))
@@ -264,6 +267,12 @@ class G1MujocoDeployer:
     def sagittal_leg_angles(self) -> np.ndarray:
         """Return hip pitch, knee and ankle pitch in radians, left then right."""
         return self.data.qpos[self._sagittal_qpos]
+
+    def pelvis_pitch(self) -> float:
+        """Return sagittal pelvis pitch in radians."""
+        return math.atan2(
+            -self._rotation[2, 0], math.hypot(self._rotation[2, 1], self._rotation[2, 2])
+        )
 
     @property
     def total_mass(self) -> float:
@@ -367,9 +376,12 @@ class G1MujocoDeployer:
         if record_substeps:
             samples = {
                 key: np.empty(self.control_decimation)
-                for key in ("pos_power", "tau_sq_mean", "fz_left", "fz_right", "vx_raw")
+                for key in ("pos_power", "tau_sq_mean", "fz_left", "fz_right", "vx_raw", "yaw")
             }
-            samples["root_xy"] = np.empty((self.control_decimation, 2))
+            for key in ("com_xyz", "com_vxyz"):
+                samples[key] = np.empty((self.control_decimation, 3))
+            for key in ("foot_l_xy", "foot_r_xy"):
+                samples[key] = np.empty((self.control_decimation, 2))
         for i in range(self.control_decimation):
             q = self.data.qpos[self._qpos]
             qd = self.data.qvel[self._qvel]
@@ -381,10 +393,19 @@ class G1MujocoDeployer:
                 samples["tau_sq_mean"][i] = np.mean(self.tau ** 2)
             mujoco.mj_step(self.model, self.data)
             if record_substeps:
-                samples["fz_left"][i], samples["fz_right"][i] = self.foot_vertical_grf_world()
                 self._update_forward_speed()
+                # Refresh integrated CoM positions and body velocities without
+                # recomputing the contact forces from the completed step.
+                mujoco.mj_comPos(self.model, self.data)
+                mujoco.mj_comVel(self.model, self.data)
+                mujoco.mj_subtreeVel(self.model, self.data)
+                samples["fz_left"][i], samples["fz_right"][i] = self.foot_vertical_grf_world()
                 samples["vx_raw"][i] = self._forward_speed
-                samples["root_xy"][i] = self._base.qpos[:2]
+                samples["yaw"][i] = self.yaw
+                samples["com_xyz"][i] = self.data.subtree_com[self._pelvis_id]
+                samples["com_vxyz"][i] = self.data.subtree_linvel[self._pelvis_id]
+                samples["foot_l_xy"][i] = self.data.xpos[self._left_foot_body_id, :2]
+                samples["foot_r_xy"][i] = self.data.xpos[self._right_foot_body_id, :2]
         if not record_substeps:
             self._update_forward_speed()
         self.filtered_vx += self._velocity_alpha * (self._forward_speed - self.filtered_vx)
@@ -461,7 +482,7 @@ class G1MujocoDeployer:
         with viewer.launch_passive(self.model, self.data, key_callback=keys.append) as window:
             with window.lock():
                 window.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-                window.cam.trackbodyid = self.model.body("pelvis").id
+                window.cam.trackbodyid = self._pelvis_id
                 window.cam.distance = 2.5
                 window.cam.azimuth = 125
                 window.cam.elevation = -15

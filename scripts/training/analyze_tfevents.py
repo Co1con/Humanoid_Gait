@@ -1,4 +1,4 @@
-"""Plot TensorBoard training scalars and write a Markdown summary for one run.
+"""Plot TensorBoard scalars and write Markdown and JSON summaries for one run.
 
 Example:
     python scripts/training/analyze_tfevents.py g1_sdephs/v1
@@ -7,6 +7,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from collections import defaultdict
 from pathlib import Path
@@ -18,6 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
+from matplotlib.colors import SymLogNorm
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
@@ -30,7 +32,6 @@ VELOCITY = "Curriculum/forward_velocity"
 ERROR = "Metrics/base_velocity/error_vel_"
 TIME = "Train/mean_reward/time"
 BLUE = "#2266A5"
-CORAL = "#D96151"
 INK = "#21364C"
 THRESHOLDS = {1.2: "#008275", 1.45: "#B06A08", 2.0: "#7955A3"}
 TITLES = {
@@ -241,22 +242,34 @@ def plot_series(
     save(fig, path, dpi)
 
 
-def plot_breakdown(path: Path, stats: dict[str, Stats], dpi: int) -> None:
-    """Compare signed mean contributions of all logged reward terms."""
+def plot_breakdown(path: Path, data: dict[str, Series], stats: dict[str, Stats], dpi: int) -> None:
+    """Show signed contributions by iteration with tail means beside each term."""
     rewards = sorted((s.mean, tag) for tag, s in stats.items() if tag.startswith(REWARD))
     fig, ax = plt.subplots(figsize=(11.6, max(3, 1.5 + 0.37 * len(rewards))))
-    ax.set_title(
-        "Mean reward contributions over the last 5% of iterations", loc="left", fontsize=15, pad=16
-    )
+    ax.set_title("Reward contributions (mean over final 5% in parentheses)", loc="left")
     if rewards:
-        values, tags = zip(*rewards)
-        colors = [BLUE if value >= 0 else CORAL for value in values]
-        bars = ax.barh(range(len(tags)), values, color=colors, height=0.68)
-        ax.set_yticks(range(len(tags)), [tag.removeprefix(REWARD) for tag in tags])
-        ax.bar_label(bars, labels=[f"{value:.4g}" for value in values], padding=5, fontsize=9)
-        ax.axvline(0, color=INK, lw=0.9)
-        ax.grid(False, axis="y")
-        ax.margins(x=0.15, y=0.025)
+        first = min(data[tag].steps[0] for _, tag in rewards)
+        last = max(data[tag].steps[-1] for _, tag in rewards)
+        values = np.full((len(rewards), last - first + 1), np.nan)
+        for i, (_, tag) in enumerate(rewards):
+            steps, samples = data[tag]
+            values[i, steps - first] = samples
+        limit = np.nanmax(np.abs(values))
+        ax.grid(False)
+        image = ax.imshow(
+            values,
+            aspect="auto",
+            origin="lower",
+            cmap="RdBu",
+            interpolation="nearest",
+            norm=SymLogNorm(0.01, vmin=-limit, vmax=limit),
+            extent=(first - 0.5, last + 0.5, -0.5, len(rewards) - 0.5),
+        )
+        labels = [f"{tag.removeprefix(REWARD)} ({mean:.3g})" for mean, tag in rewards]
+        ax.set_yticks(range(len(rewards)), labels)
+        ax.set_xlabel("Iteration")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        fig.colorbar(image, ax=ax, label="Reward")
     else:
         ax.set_axis_off()
         ax.text(0.5, 0.5, "No reward terms logged in this window", ha="center")
@@ -356,6 +369,48 @@ def write_summary(
     print(f"Saved {path}")
 
 
+def sustained_reward_iter(reward: Series, tail_mean: float) -> int | None:
+    """Find the first of 50 consecutive qualifying trailing 50-iteration means."""
+    steps, values = reward
+    if len(steps) < 99:
+        return None
+    window = np.ones(50, dtype=int)
+    means = np.convolve(values, window, mode="valid") / 50
+    counts = np.convolve(means >= 0.9 * tail_mean, window, mode="valid")
+    # The 50 overlapping windows must span exactly 99 logged iterations.
+    hits = np.flatnonzero((counts == 50) & (steps[98:] - steps[:-98] == 98))
+    return int(steps[hits[0] + 49]) if hits.size else None
+
+
+def write_metrics_json(
+    path: Path,
+    run_name: str,
+    data: dict[str, Series],
+    stats: dict[str, Stats],
+    reached: dict[float, int],
+    iterations: int,
+    duration_h: float | None,
+) -> None:
+    """Export unsmoothed tail statistics and training progress for one run."""
+    task = run_name.split("/")[0]
+    labels = {"g1_heuristic": "AirTime-RL", "g1_dwl": "Clock-RL"}
+    reward = "Train/mean_reward"
+    fps = "Perf/total_fps"
+    metrics = {
+        "run_name": run_name,
+        "label": "SD-EPHS-RL" if task.startswith("g1_sdephs") else labels.get(task, task),
+        "iterations": iterations,
+        "duration_h": duration_h,
+        "mean_fps": data[fps].values.mean() if fps in data else None,
+        "milestones": reached,
+        "sustained_90pct_reward_iter": (
+            sustained_reward_iter(data[reward], stats[reward].mean) if reward in stats else None
+        ),
+        "tail_stats": {tag: s._asdict() for tag, s in stats.items()},
+    }
+    path.write_text(json.dumps(metrics, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     """Analyze one local run without importing the training environment."""
     args = parse_args()
@@ -374,7 +429,8 @@ def main() -> None:
             stats[tag] = Stats(tail.mean(), tail.std(), tail[-1])
     reached = milestones(data)
     # The training logger writes reward against elapsed seconds in this companion tag.
-    duration = f"{scalars[TIME].steps[-1] / 3600:.2f} h" if TIME in scalars else ""
+    duration_h = scalars[TIME].steps[-1] / 3600 if TIME in scalars else None
+    duration = f"{duration_h:.2f} h" if duration_h is not None else ""
 
     out = args.run_dir / "plots"
     out.mkdir(parents=True, exist_ok=True)
@@ -426,10 +482,14 @@ def main() -> None:
             REWARD + term
             for term in (
                 "planner_tracking",
+                "feet_air_time",
+                "periodic_foot_contact",
+                "periodic_swing_height",
                 "feet_clearance",
                 "feet_slide",
                 "shoulder_hip_coordination",
             )
+            if REWARD + term in data
         ],
     )
     plot(
@@ -464,13 +524,17 @@ def main() -> None:
         args.ema,
         args.dpi,
     )
-    plot_breakdown(out / "07_reward_breakdown.png", stats, args.dpi)
+    plot_breakdown(out / "07_reward_breakdown.png", data, stats, args.dpi)
     plot(
         "08_system_performance.png",
         "System performance",
         ["Perf/total_fps", "Perf/collection_time", "Perf/learning_time"],
     )
     write_summary(out / "training_summary.md", data, stats, reached, iterations, start, duration)
+    run_name = args.run_dir.relative_to(args.base_dir.expanduser().resolve()).as_posix()
+    write_metrics_json(
+        out / "train_metrics.json", run_name, data, stats, reached, iterations, duration_h
+    )
 
 
 if __name__ == "__main__":
