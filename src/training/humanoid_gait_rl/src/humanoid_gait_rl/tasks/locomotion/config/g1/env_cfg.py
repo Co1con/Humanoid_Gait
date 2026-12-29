@@ -7,6 +7,7 @@
 
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
 
 from isaaclab_assets.robots.unitree import G1_29DOF_CFG
@@ -42,6 +43,56 @@ class G1BaselineFlatEnvCfg(HumanoidGaitFlatEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.scene.robot = G1_29DOF_LOCOMOTION_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+
+
+@configclass
+class G1HeuristicFlatEnvCfg(G1BaselineFlatEnvCfg):
+    """G1 velocity tracking with a single-stance air-time reward."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.rewards.feet_clearance = None
+        self.rewards.feet_air_time = RewTerm(
+            func=mdp.feet_air_time_positive_biped,
+            weight=0.75,
+            params={
+                "command_name": "base_velocity",
+                "threshold": 0.4,
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*ankle_roll.*"),
+            },
+        )
+
+
+@configclass
+class G1DWLFlatEnvCfg(G1BaselineFlatEnvCfg):
+    """G1 velocity tracking with periodic foot contact and swing height targets."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        clock = {"cycle_time": 0.64, "command_name": "base_velocity"}
+        for group in (self.observations.policy, self.observations.critic):
+            group.gait_phase = ObsTerm(func=mdp.gait_phase_clock, params=clock.copy())
+
+        gait = {**clock, "stance_ratio": 0.55}
+        self.rewards.feet_clearance = None
+        self.rewards.periodic_foot_contact = RewTerm(
+            func=mdp.dwl_periodic_foot_contact,
+            weight=1.2,
+            params={
+                **gait,
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*ankle_roll.*"),
+            },
+        )
+        self.rewards.periodic_swing_height = RewTerm(
+            func=mdp.dwl_periodic_swing_height,
+            weight=1.0,
+            params={
+                **gait,
+                "asset_cfg": SceneEntityCfg("robot", body_names=".*ankle_roll.*"),
+                "target_height": 0.10,
+                "std": 0.05,
+            },
+        )
 
 
 @configclass

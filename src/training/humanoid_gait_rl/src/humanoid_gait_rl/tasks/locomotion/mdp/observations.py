@@ -1,7 +1,8 @@
-"""Shared gait planner state and privileged gait observations."""
+"""Gait phase observations and shared gait planner state."""
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
@@ -15,6 +16,30 @@ if TYPE_CHECKING:
 def _to_torch(x) -> torch.Tensor:
     """Unwrap an Isaac Lab proxy or pass through a native tensor."""
     return x.torch if hasattr(x, "torch") else x
+
+
+def _gait_phase(env: ManagerBasedRLEnv, cycle_time: float) -> torch.Tensor:
+    """Return the fraction of the current gait cycle elapsed since its start."""
+    return ((env.episode_length_buf.to(dtype=torch.float32) * env.step_dt) % cycle_time) / cycle_time
+
+
+def _moving_command(env: ManagerBasedRLEnv, command_name: str, moving_cmd_threshold: float) -> torch.Tensor:
+    """Identify commands requesting translation or rotation."""
+    cmd = env.command_manager.get_command(command_name)
+    return (cmd[:, :2].norm(dim=1) > moving_cmd_threshold) | (cmd[:, 2].abs() > moving_cmd_threshold)
+
+
+def gait_phase_clock(
+    env: ManagerBasedRLEnv,
+    cycle_time: float = 0.64,
+    command_name: str = "base_velocity",
+    moving_cmd_threshold: float = 0.1,
+) -> torch.Tensor:
+    """Return sine and cosine of the gait phase, both zero for standing commands."""
+    phase = _gait_phase(env, cycle_time)
+    angle = 2.0 * math.pi * phase
+    moving = _moving_command(env, command_name, moving_cmd_threshold)
+    return torch.stack((torch.sin(angle), torch.cos(angle)), dim=-1) * moving.unsqueeze(-1).to(dtype=torch.float32)
 
 
 def _step_gait_planner(

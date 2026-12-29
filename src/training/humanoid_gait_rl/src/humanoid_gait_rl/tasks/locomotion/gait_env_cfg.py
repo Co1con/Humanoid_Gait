@@ -86,6 +86,7 @@ class ObservationsCfg:
         joint_effort = ObsTerm(func=mdp.joint_effort, scale=0.01)
         last_action = ObsTerm(func=mdp.last_action)
         planner_joint_ref: ObsTerm | None = None
+        gait_phase: ObsTerm | None = None
 
         def __post_init__(self):
             self.enable_corruption = True
@@ -105,6 +106,7 @@ class ObservationsCfg:
             func=mdp.height_scan, params={"sensor_cfg": SceneEntityCfg("height_scanner")}, clip=(-1.0, 5.0)
         )
         planner_joint_ref: ObsTerm | None = None
+        gait_phase: ObsTerm | None = None
 
         def __post_init__(self):
             self.enable_corruption = False
@@ -189,6 +191,9 @@ class RewardsCfg:
         params={"threshold": 1.0, "sensor_cfg": SceneEntityCfg("contact_forces", body_names="(?!.*ankle.*).*")},
     )
     planner_tracking: RewTerm | None = None
+    feet_air_time: RewTerm | None = None
+    periodic_foot_contact: RewTerm | None = None
+    periodic_swing_height: RewTerm | None = None
     shoulder_hip_coordination = RewTerm(func=mdp.shoulder_hip_coordination, weight=0.3)
 
 

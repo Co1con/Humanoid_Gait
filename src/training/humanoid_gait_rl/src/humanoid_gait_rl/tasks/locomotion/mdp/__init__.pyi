@@ -5,9 +5,13 @@
 
 __all__ = [
     "compute_symmetric_states",
+    "dwl_periodic_foot_contact",
+    "dwl_periodic_swing_height",
     "energy",
+    "feet_air_time_positive_biped",
     "feet_slide",
     "foot_clearance_reward",
+    "gait_phase_clock",
     "planner_joint_reference",
     "planner_joint_tracking",
     "shoulder_hip_coordination",
@@ -19,9 +23,12 @@ __all__ = [
 from isaaclab.envs.mdp import *  # noqa: F401, F403
 
 from .curriculums import staged_forward_velocity_curriculum
-from .observations import planner_joint_reference
+from .observations import gait_phase_clock, planner_joint_reference
 from .rewards import (
+    dwl_periodic_foot_contact,
+    dwl_periodic_swing_height,
     energy,
+    feet_air_time_positive_biped,
     feet_slide,
     foot_clearance_reward,
     planner_joint_tracking,

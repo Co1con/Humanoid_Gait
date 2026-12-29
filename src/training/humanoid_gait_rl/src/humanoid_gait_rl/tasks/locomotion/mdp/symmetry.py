@@ -61,6 +61,8 @@ def _mirror_map(env: ManagerBasedRLEnv, group: str) -> tuple[list[int], list[int
             local, factors = range(3), _VECTOR_SIGNS[term]
         elif term == "planner_joint_ref":
             local, factors = [2, 3, 0, 1], [1] * 4
+        elif term == "gait_phase":
+            local, factors = [0, 1], [-1, -1]
         elif term == "height_scanner":
             local = _height_permutation(env)
             factors = [1] * len(local)

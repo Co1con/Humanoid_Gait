@@ -9,7 +9,7 @@ import gymnasium as gym
 
 from . import agents
 
-for variant in ("Baseline", "SDEPHS"):
+for variant in ("Baseline", "Heuristic", "DWL", "SDEPHS"):
     gym.register(
         id=f"HumanoidGaitRl-Locomotion-G1-{variant}",
         entry_point="isaaclab.envs:ManagerBasedRLEnv",
