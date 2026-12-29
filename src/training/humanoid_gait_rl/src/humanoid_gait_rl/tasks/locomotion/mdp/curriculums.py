@@ -27,8 +27,8 @@ def staged_forward_velocity_curriculum(
     rewards = env.reward_manager
     mean_rate = rewards._episode_sums[reward_term_name][env_ids].mean() / env.max_episode_length_s
     if mean_rate > reward_threshold * rewards.get_term_cfg(reward_term_name).weight:
-        vx_max = min(round(vx_max + step_delta, 10), 2.0)
-        yaw_limit = 0.3 if vx_max <= 1.20 else 0.4 if vx_max <= 1.45 else 0.5
+        vx_max = min(round(vx_max + step_delta, 10), 2.5)
+        yaw_limit = 0.3 if vx_max <= 1.40 else 0.4 if vx_max <= 1.70 else 0.5
         ranges.lin_vel_x = (0.0, vx_max)
         ranges.lin_vel_y = (0.0, 0.0)
         ranges.ang_vel_z = (-yaw_limit, yaw_limit)

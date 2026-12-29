@@ -41,11 +41,10 @@ def _resolve_checkpoint(path: str) -> Path:
 
 
 def _speed_and_gait(vx: Tensor) -> tuple[Tensor, Tensor]:
-    """Map the three curriculum stages from m/s to km/h and Walk/Run blend."""
-    walk = (vx / 1.20).clamp(0, 1)
-    gait = ((vx - 1.20) / 0.25).clamp(0, 1)
-    run = ((vx - 1.45) / 0.55).clamp(0, 1)
-    return 3.0 + 2.0 * walk + gait + 2.0 * run, gait
+    """Convert m/s to km/h and blend walking into running from 5 to 6 km/h."""
+    v_kph = vx * 3.6
+    gait = (v_kph - 5.0).clamp(0.0, 1.0)
+    return v_kph, gait
 
 
 def _smooth_step(t: Tensor) -> Tensor:
@@ -102,14 +101,19 @@ class _PHSStudent(nn.Module):
 
     def controls(self, speed: Tensor, gait: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return neural conditions, centers in degrees, cadence in Hz and f Z."""
-        speed = speed.clamp(self.v_min, self.v_max)
-        normalized = (speed - self.v_min) / max(self.v_max - self.v_min, 1e-8)
+        speed_nn = speed.clamp(self.v_min, self.v_max)
+        normalized = (speed_nn - self.v_min) / max(self.v_max - self.v_min, 1e-8)
         conds = torch.stack((normalized, gait), -1)
-        walk, run = (self.prior.intercepts + speed[:, None, None] * self.prior.slopes).unbind(1)
+        speed_prior = speed.clamp(1.5, 9.5)
+        walk, run = (
+            self.prior.intercepts + speed_prior[:, None, None] * self.prior.slopes
+        ).unbind(1)
         values = walk + gait[:, None] * (run - walk)
         freq = values[:, 2].clamp_min(0.20)
         if len(self.period_table):
-            z = torch.lerp(self._branch_period(speed, 0), self._branch_period(speed, 1), gait)
+            z = torch.lerp(
+                self._branch_period(speed_nn, 0), self._branch_period(speed_nn, 1), gait
+            )
         else:
             z = math.pi * self.skeleton.axes.prod()
         return conds, values[:, :2], freq, (freq * z)[:, None]
@@ -226,9 +230,9 @@ class _IsochronousPhaseTable(nn.Module):
 
     def bracket(self, speed: Tensor) -> tuple[Tensor, Tensor]:
         """Find adjacent keyframes and the interpolation fraction for each environment."""
-        pos = (speed - 3.0) * ((len(self.tables) - 1) / 5.0)
+        pos = (speed.clamp(3.0, 8.0) - 3.0) * ((len(self.tables) - 1) / 5.0)
         row = pos.long().clamp(0, len(self.tables) - 2)
-        return row, pos - row
+        return row, (pos - row).clamp(0.0, 1.0)
 
     def evaluate(self, psi: Tensor, row: Tensor, weight: Tensor) -> Tensor:
         """Interpolate theta in geometric phase and speed without expanding whole tables."""

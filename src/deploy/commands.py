@@ -31,14 +31,16 @@ class SDEPHSCommandHandler(CommandHandler):
 
     def clip_command(self, vx: float, vy: float, wz: float) -> np.ndarray:
         """Clamp forward and yaw speeds and disable lateral motion."""
-        return np.array([np.clip(vx, 0.0, 2.0), 0.0, np.clip(wz, -0.5, 0.5)], dtype=np.float32)
+        return np.array(
+            [np.clip(vx, 0.0, 2.5), 0.0, np.clip(wz, -0.5, 0.5)], dtype=np.float32
+        )
 
     def stage(self, cmd: np.ndarray) -> str:
         """Classify the requested forward speed."""
         vx = np.float32(cmd[0])
-        if vx <= np.float32(1.20):
+        if vx <= np.float32(5.0 / 3.6):
             return "Walk"
-        if vx < np.float32(1.45):
+        if vx < np.float32(6.0 / 3.6):
             return "Transition"
         return "Run"
 
