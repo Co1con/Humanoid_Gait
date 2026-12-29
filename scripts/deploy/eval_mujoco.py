@@ -176,6 +176,21 @@ def joint_metrics(data: np.recarray, joints: tuple[str, ...]) -> tuple[float, fl
     return rms(np.array(errors)), float(np.mean(correlations)) if correlations else math.nan
 
 
+def phase_chamfer_rmse(data: np.recarray) -> float:
+    """Return symmetric hip–knee Chamfer RMSE in degrees pooled across both legs."""
+    nearest_sq = []
+    for side in ("l", "r"):
+        actual = np.column_stack(
+            (data[f"{side}_hip_act_deg"], data[f"{side}_knee_act_deg"])
+        )
+        ref = np.column_stack(
+            (data[f"{side}_hip_ref_deg"], data[f"{side}_knee_ref_deg"])
+        )
+        dist_sq = np.sum((actual[:, None, :] - ref[None, :, :]) ** 2, axis=-1)
+        nearest_sq.extend((dist_sq.min(axis=1), dist_sq.min(axis=0)))
+    return float(np.sqrt(np.mean(np.concatenate(nearest_sq))))
+
+
 def contact_percentages(data: np.recarray) -> tuple[float, float, float, float]:
     """Compute duty, double support and flight percentages over full cycles if available."""
     touchdowns = np.flatnonzero(data.left_contact[1:] > data.left_contact[:-1]) + 1
@@ -207,24 +222,28 @@ def write_summary(data: np.recarray, fallen: bool, path: Path) -> None:
         "up to but excluding the last, or the full steady window if it contains fewer "
         "than two left-foot touchdowns. "
         "Joint RMSE pools all four angles. Mean r averages defined joint correlations. "
+        "Phase Chamfer is the phase-invariant symmetric 2D hip–knee Chamfer RMSE "
+        "pooled across both legs. "
         "A dash indicates an unavailable result.",
         "",
         "| Plateau | vx RMSE (m/s) | vx MAE (m/s) | wz RMS (rad/s) | Joint RMSE (°) "
-        "| Mean r | Left duty (%) | Right duty (%) | Double support (%) | Flight (%) |",
-        "|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Mean r | Phase Chamfer (°) | Left duty (%) | Right duty (%) "
+        "| Double support (%) | Flight (%) |",
+        "|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for hold in PLATEAUS:
         window = data[steady_mask(data, hold)]
         if not len(window):
-            lines.append(f"| {hold.name} |" + " — |" * 9)
+            lines.append(f"| {hold.name} |" + " — |" * 10)
             continue
         error = window.vx_filt - window.cmd_vx
         rmse, r = joint_metrics(window, JOINTS)
         corr = f"{r:.3f}" if np.isfinite(r) else "—"
+        chamfer = phase_chamfer_rmse(window)
         contacts = " | ".join(f"{p:.1f}" for p in contact_percentages(window))
         lines.append(
             f"| {hold.name} | {rms(error):.3f} | {np.abs(error).mean():.3f} | "
-            f"{rms(window.wz_filt):.3f} | {rmse:.2f} | {corr} | {contacts} |"
+            f"{rms(window.wz_filt):.3f} | {rmse:.2f} | {corr} | {chamfer:.2f} | {contacts} |"
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

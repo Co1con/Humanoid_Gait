@@ -14,7 +14,7 @@ import mujoco
 import numpy as np
 import torch
 
-from src.config import G1_XML_PATH, OUTPUTS_DIR
+from src.config import G1_XML_PATH, OUTPUTS_DIR, SAGITTAL_INDICES
 
 from .commands import resolve_command_handler
 from .hud import GaitHudOverlay
@@ -197,11 +197,8 @@ class G1MujocoDeployer:
 
         ids = [self.model.joint(name).id for name in POLICY_JOINT_NAMES]
         self._qpos = self.model.jnt_qposadr[ids]
-        self._hip_knee_qpos = [
-            self.model.joint(f"{side}_{joint}_joint").qposadr[0]
-            for side in ("left", "right")
-            for joint in ("hip_pitch", "knee")
-        ]
+        self._sagittal_qpos = self._qpos[list(SAGITTAL_INDICES)]
+        self._hip_knee_qpos = self._sagittal_qpos[[0, 1, 3, 4]]
         self._qvel = self.model.jnt_dofadr[ids]
         self._ctrl = [self.model.actuator(name).id for name in POLICY_JOINT_NAMES]
         self._base = self.data.joint("floating_base_joint")
@@ -221,6 +218,13 @@ class G1MujocoDeployer:
 
     def foot_normal_forces(self) -> tuple[float, float]:
         """Sum positive ground normal forces per foot in newtons, left then right."""
+        return self._foot_forces(vertical=False)
+
+    def foot_vertical_grf_world(self) -> tuple[float, float]:
+        """Sum upward world-frame ground forces in newtons, left then right."""
+        return self._foot_forces(vertical=True)
+
+    def _foot_forces(self, vertical: bool) -> tuple[float, float]:
         left = right = 0.0
         force = np.empty(6)
         for i, contact in enumerate(self.data.contact[: self.data.ncon]):
@@ -233,11 +237,17 @@ class G1MujocoDeployer:
             if foot not in self._left_foot and foot not in self._right_foot:
                 continue
             mujoco.mj_contactForce(self.model, self.data, i, force)
-            normal = max(0.0, float(force[0]))
-            if foot in self._left_foot:
-                left += normal
+            if vertical:
+                # Contact axes are rows. MuJoCo reports the force on geom2.
+                world = contact.frame.reshape(3, 3).T @ force[:3]
+                component = world[2] if contact.geom1 == self._ground else -world[2]
             else:
-                right += normal
+                component = force[0]
+            contribution = max(0.0, float(component))
+            if foot in self._left_foot:
+                left += contribution
+            else:
+                right += contribution
         return left, right
 
     def foot_air_states(self) -> tuple[bool, bool, bool]:
@@ -250,6 +260,15 @@ class G1MujocoDeployer:
     def hip_knee_angles(self) -> np.ndarray:
         """Return hip pitch and knee angles in radians, left pair then right pair."""
         return self.data.qpos[self._hip_knee_qpos]
+
+    def sagittal_leg_angles(self) -> np.ndarray:
+        """Return hip pitch, knee and ankle pitch in radians, left then right."""
+        return self.data.qpos[self._sagittal_qpos]
+
+    @property
+    def total_mass(self) -> float:
+        """Return total model mass in kilograms."""
+        return float(np.sum(self.model.body_mass))
 
     @property
     def reference_angles(self) -> np.ndarray:
@@ -320,9 +339,16 @@ class G1MujocoDeployer:
             dtype=np.float32,
         )
 
+    def _update_forward_speed(self) -> None:
+        # mj_step integrates qpos after computing body transforms.
+        mujoco.mj_kinematics(self.model, self.data)
+        yaw = self.yaw
+        dx, dy = self._base.qvel[:2]
+        self._forward_speed = math.cos(yaw) * dx + math.sin(yaw) * dy
+
     @torch.inference_mode()
-    def step(self) -> None:
-        """Infer one target pose and update saturated torques at every physics step."""
+    def step(self, record_substeps: bool = False) -> dict[str, np.ndarray] | None:
+        """Advance one policy tick, optionally recording physics-rate telemetry."""
         if self.obs_dim == 127:
             cycle = self._dwl_cycle_time
             phase = ((self._step_count * self.control_dt) % cycle) / cycle
@@ -338,23 +364,34 @@ class G1MujocoDeployer:
         action = self.policy(obs).squeeze(0).numpy()
         np.clip(action, -5.0, 5.0, out=self.last_action)
         target = self.q_default + 0.25 * self.last_action
-        for _ in range(self.control_decimation):
+        if record_substeps:
+            samples = {
+                key: np.empty(self.control_decimation)
+                for key in ("pos_power", "tau_sq_mean", "fz_left", "fz_right", "vx_raw")
+            }
+            samples["root_xy"] = np.empty((self.control_decimation, 2))
+        for i in range(self.control_decimation):
             q = self.data.qpos[self._qpos]
             qd = self.data.qvel[self._qvel]
             torque = self.kp * (target - q) - self.kd * qd
             np.clip(torque, -self.effort_limit, self.effort_limit, out=self.tau)
             self.data.ctrl[self._ctrl] = self.tau
+            if record_substeps:
+                samples["pos_power"][i] = np.maximum(self.tau * qd, 0.0).sum()
+                samples["tau_sq_mean"][i] = np.mean(self.tau ** 2)
             mujoco.mj_step(self.model, self.data)
-        # mj_step integrates qpos after computing body transforms.
-        mujoco.mj_kinematics(self.model, self.data)
-        # Match the yaw-only frame used for forward speed in training.
-        yaw = self.yaw
-        dx, dy = self._base.qvel[:2]
-        self._forward_speed = math.cos(yaw) * dx + math.sin(yaw) * dy
+            if record_substeps:
+                samples["fz_left"][i], samples["fz_right"][i] = self.foot_vertical_grf_world()
+                self._update_forward_speed()
+                samples["vx_raw"][i] = self._forward_speed
+                samples["root_xy"][i] = self._base.qpos[:2]
+        if not record_substeps:
+            self._update_forward_speed()
         self.filtered_vx += self._velocity_alpha * (self._forward_speed - self.filtered_vx)
         self.filtered_wz += self._velocity_alpha * (self._base.qvel[5] - self.filtered_wz)
         if self.obs_dim == 127:
             self._step_count += 1
+        return samples if record_substeps else None
 
     def run_headless(self, vx: float, vy: float, wz: float, duration: float) -> dict:
         """Measure tracking at policy ticks until the horizon or a training fall condition."""
