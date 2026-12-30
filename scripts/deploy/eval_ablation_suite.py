@@ -35,9 +35,10 @@ from src.config import (
 from src.plotting import BLUE, ORANGE, PUB_STYLE, YELLOW, save_figure
 
 TRAINING_DIR = OUTPUTS_DIR / "training"
-DEFAULT_RUNS = ["g1_heuristic", "g1_dwl", "g1_sdephs_w05_sgm005"]
-SPEEDS_KPH = (3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0)
-HUMAN_SPEEDS = (3, 4, 5, 6, 7)
+DEFAULT_RUNS = ["g1_heuristic", "g1_dwl", "g1_sdephs"]
+SPEEDS_KPH = (3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0)
+HUMAN_SPEEDS = (3, 4, 5, 6, 7, 8)
+REPRESENTATIVE_SPEEDS = (3, 5, 8)
 HUMAN = "#222222"
 STYLES = {
     "AirTime-RL": (BLUE, "o", 1.7),
@@ -122,7 +123,7 @@ def load_run(directory: Path) -> Run:
     evaluation = json.loads((root / "eval_metrics.json").read_text(encoding="utf-8"))
     scores = evaluation["by_speed_kph"]
     if set(scores) != {f"{s:.1f}" for s in SPEEDS_KPH}:
-        raise ValueError(f"{root} requires a nine-speed evaluation")
+        raise ValueError(f"{root} requires a {len(SPEEDS_KPH)}-speed evaluation")
     with np.load(root / "eval_cycles.npz") as cycles:
         speeds = cycles["speeds_kph"]
         if not np.array_equal(speeds, HUMAN_SPEEDS):
@@ -135,7 +136,7 @@ def load_run(directory: Path) -> Run:
         "iterations": train["iterations"],
         "duration_h": train["duration_h"],
         "mean_fps": train["mean_fps"],
-        "first_2mps_iter": train["milestones"].get("2.0"),
+        "first_2p5mps_iter": train["milestones"].get("2.5"),
         "sustained_90pct_reward_iter": train["sustained_90pct_reward_iter"],
         "tail_mean_reward": train["tail_stats"][REWARD]["mean"],
     }
@@ -197,8 +198,9 @@ def write_reports(out: Path, runs: list[Run]) -> None:
         "# G1 model comparison",
         "",
         (
-            "Mechanics average nine speeds from 3 to 7 km/h in 0.5 km/h steps. "
-            "Coordination averages the five integer speeds with Human data."
+            "Mechanics average 13 speeds from 3 to 9 km/h in 0.5 km/h steps. "
+            "Coordination averages the 6 integer speeds from 3 to 8 km/h "
+            "with Human data."
         ),
         "",
         "| Metric | " + " | ".join(run.label for run in runs) + " |",
@@ -286,7 +288,7 @@ def plot_cycles(
         sharey=not spatial,
         subplot_kw=options,
     )
-    for ax, speed in zip(axes, HUMAN_SPEEDS[::2], strict=True):
+    for ax, speed in zip(axes, REPRESENTATIVE_SPEEDS, strict=True):
         panel(ax, human[speed], runs, speed)
         ax.set_title(f"{speed} km/h")
     handles, _ = axes[0].get_legend_handles_labels()
@@ -313,7 +315,7 @@ def plot_training(runs: list[Run], tag: str) -> Figure:
     ylabel = (
         "Normalized reward (50-iteration mean)" if reward else "Curriculum forward velocity (m/s)"
     )
-    milestone = "sustained_90pct_reward_iter" if reward else "first_2mps_iter"
+    milestone = "sustained_90pct_reward_iter" if reward else "first_2p5mps_iter"
     fig, ax = single_plot("Iteration", ylabel)
     for run in runs:
         x, y = run.history[tag]
@@ -334,8 +336,11 @@ def plot_training(runs: list[Run], tag: str) -> Figure:
                 mec="white",
                 zorder=5,
             )
-    ax.axhline(0.9 if reward else 2.0, ls="--", color="0.35", lw=1.2)
-    ax.set_title("Sustained 90% of tail reward" if reward else "First attainment of 2.0 m/s")
+    ax.axhline(0.9 if reward else 2.5, ls="--", color="0.35", lw=1.2)
+    ax.set_title(
+        "Sustained 90% of tail reward"
+        if reward else "First attainment of 2.5 m/s (9 km/h)"
+    )
     fig.legend(loc="outside upper center", ncols=len(runs))
     return fig
 
@@ -343,7 +348,7 @@ def plot_training(runs: list[Run], tag: str) -> Figure:
 def plot_metric(runs: list[Run], speeds: tuple[float, ...], key: str, ylabel: str) -> Figure:
     """Plot measured speeds with linked secondary units for force and power."""
     fig, ax = single_plot("Speed (km/h)", ylabel)
-    ax.set_xticks(HUMAN_SPEEDS)
+    ax.set_xticks(range(int(speeds[0]), int(speeds[-1]) + 1))
     for run in runs:
         rows = [run.scores[f"{s:.1f}"] for s in speeds]
         color, marker, _ = STYLES[run.label]

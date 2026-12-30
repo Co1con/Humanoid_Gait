@@ -33,7 +33,7 @@ ERROR = "Metrics/base_velocity/error_vel_"
 TIME = "Train/mean_reward/time"
 BLUE = "#2266A5"
 INK = "#21364C"
-THRESHOLDS = {1.2: "#008275", 1.45: "#B06A08", 2.0: "#7955A3"}
+THRESHOLDS = {1.4: "#008275", 1.7: "#B06A08", 2.5: "#7955A3"}
 TITLES = {
     "Train/mean_episode_length": "Mean episode length (steps)",
     VELOCITY: "Forward velocity (m/s)",

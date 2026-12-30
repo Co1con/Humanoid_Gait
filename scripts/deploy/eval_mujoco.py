@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import matplotlib as mpl
 import numpy as np
-from scipy.interpolate import CubicSpline, PchipInterpolator
+from scipy.interpolate import CubicSpline
 from scipy.stats import circstd
 
 mpl.use("Agg")
@@ -37,8 +37,9 @@ from src.config import (
 from src.deploy.mujoco_sim import CONTACT_THRESHOLD_N, TRAINING_DIR, G1MujocoDeployer
 from src.plotting import BLUE, GREEN, INK, ORANGE, PUB_STYLE, SKY, save_figure
 
-SPEEDS_KPH = (3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0)
-HUMAN_SPEEDS = (3, 4, 5, 6, 7)
+SPEEDS_KPH = (3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0)
+HUMAN_SPEEDS = (3, 4, 5, 6, 7, 8)
+REPRESENTATIVE_SPEEDS = (3, 5, 8)
 HOLD_S = 12
 WINDOW_S = 8
 STARTS = 4 + (HOLD_S + 1.5) * np.arange(len(SPEEDS_KPH))
@@ -312,14 +313,16 @@ def write_reports(
             "mean_all_speeds": mean,
         },
     )
+    duration_s = int(round(STARTS[-1] + HOLD_S))
     lines = [
         f"# {label} · MuJoCo evaluation",
         "",
-        f"Run {run_name} · 124 s · 500 Hz physics and PD · 50 Hz policy",
+        f"Run {run_name} · {duration_s} s · 500 Hz physics and PD · 50 Hz policy",
         "",
         (
-            "Each column covers the final 8 s of a 12 s plateau. Means weight all nine speeds "
-            "equally for mechanics and the five MoCap speeds equally for coordination."
+            "Each column covers the final 8 s of a 12 s plateau. "
+            f"Means weight all {len(SPEEDS_KPH)} speeds equally for mechanics "
+            f"and the {len(HUMAN_SPEEDS)} MoCap speeds equally for coordination."
         ),
         (
             "Human curves weight all 12 subjects equally. Each 100-point cycle starts at "
@@ -342,14 +345,15 @@ def write_reports(
 
 
 def plot_velocity(data: Signals) -> Figure:
-    """Shade the nine scoring intervals behind the 50 Hz trace."""
-    fig, ax = plt.subplots(figsize=(11, 3.4), layout="constrained")
+    """Shade the scoring intervals behind the 50 Hz trace."""
+    fig, ax = plt.subplots(figsize=(13, 3.6), layout="constrained")
     for speed, end in zip(SPEEDS_KPH, STARTS + HOLD_S, strict=True):
         ax.axvspan(end - WINDOW_S, end, color=SKY, alpha=0.14, lw=0)
         ax.text(
             end - WINDOW_S / 2,
             0.94,
             f"{speed} km/h",
+            fontsize=8.5,
             ha="center",
             va="top",
             color=INK,
@@ -368,7 +372,8 @@ def plot_velocity(data: Signals) -> Figure:
 def plot_cyclograms(results: dict[int, Result]) -> Figure:
     """Overlay closed hip–knee loops with touchdown markers and distance scores."""
     fig, axes = plt.subplots(
-        1, 5, sharex=True, sharey=True, figsize=(13.5, 4), layout="constrained"
+        1, len(HUMAN_SPEEDS), sharex=True, sharey=True,
+        figsize=(15.5, 3.8), layout="constrained",
     )
     for ax, (speed, result) in zip(axes, results.items(), strict=True):
         scores = result.metrics
@@ -401,7 +406,8 @@ def plot_cyclograms(results: dict[int, Result]) -> Figure:
 def plot_waveforms(results: dict[int, Result]) -> Figure:
     """Plot wrapped CRP and ankle pitch with Human ±1 SD."""
     fig, axes = plt.subplots(
-        2, 5, sharex=True, sharey="row", figsize=(13.5, 5.5), layout="constrained"
+        2, len(HUMAN_SPEEDS), sharex=True, sharey="row",
+        figsize=(15.5, 5.4), layout="constrained",
     )
     x = PHASE * 100
     for column, (speed, result) in enumerate(results.items()):
@@ -431,7 +437,7 @@ def plot_waveforms(results: dict[int, Result]) -> Figure:
             ax.grid()
     axes[0, 0].set_ylabel("Hip–knee CRP (°)")
     axes[1, 0].set_ylabel("Ankle pitch (°)")
-    axes[1, 2].set_xlabel("Gait cycle from ipsilateral touchdown (%)")
+    fig.supxlabel("Gait cycle from ipsilateral touchdown (%)")
     fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=3)
     return fig
 
@@ -451,7 +457,7 @@ def plot_planes(results: dict[int, Result]) -> Figure:
         1, 3, figsize=(13, 4.7), subplot_kw={"projection": "3d", "computed_zorder": False}
     )
     fig.subplots_adjust(left=0.02, right=0.96, bottom=0.18, top=0.84, wspace=0.16)
-    for ax, speed in zip(axes, HUMAN_SPEEDS[::2], strict=True):
+    for ax, speed in zip(axes, REPRESENTATIVE_SPEEDS, strict=True):
         result = results[speed]
         angle = result.metrics["pcl_plane_angle_deg"]
         ax.set_title(rf"{speed} km/h    $\Delta\theta_{{\mathrm{{PCL}}}}$ = {angle:.1f}°")
@@ -489,14 +495,10 @@ def plot_mechanics(rows: dict[float, Metrics], mass: float, weight: float) -> Fi
         ("energy_recovery_pct", "Energy recovery", "R (%)"),
         ("mos_ml_mean_norm", "Lateral stability", r"$\mathrm{MoS}_{\mathrm{ML}}/l$"),
     )
-    x = np.linspace(SPEEDS_KPH[0], SPEEDS_KPH[-1], 201)
-
-    def smooth(key: str) -> np.ndarray:
-        return PchipInterpolator(SPEEDS_KPH, [rows[s][key] for s in SPEEDS_KPH])(x)
-
     for ax, (key, title, unit) in zip(axes.flat, panels, strict=True):
-        ax.plot(x, smooth(key), "o-", markevery=25, color=BLUE, ms=5)
-        ax.set(title=title, ylabel=unit, xticks=HUMAN_SPEEDS)
+        values = [rows[s][key] for s in SPEEDS_KPH]
+        ax.plot(SPEEDS_KPH, values, "o-", color=BLUE, ms=5)
+        ax.set(title=title, ylabel=unit, xticks=(3, 4, 5, 6, 7, 8, 9))
         ax.margins(x=0.08, y=0.15)
         ax.grid()
     for ax, scale, unit in ((axes[0, 1], mass, "W/kg"), (axes[1, 0], 1 / weight, "N")):
@@ -505,7 +507,8 @@ def plot_mechanics(rows: dict[float, Metrics], mass: float, weight: float) -> Fi
         )
         secondary.set_ylabel(unit)
     mos = axes[1, 2]
-    mos.plot(x, smooth("mos_ml_p05_norm"), "s--", markevery=25, color=GREEN, ms=4, lw=1.5)
+    p05 = [rows[s]["mos_ml_p05_norm"] for s in SPEEDS_KPH]
+    mos.plot(SPEEDS_KPH, p05, "s--", color=GREEN, ms=4, lw=1.5)
     mos.set_title("Lateral stability · mean (solid), P05 (dashed)", fontsize=10)
     mos.axhline(0, lw=0.8, color=INK)
     for ax in axes[1]:

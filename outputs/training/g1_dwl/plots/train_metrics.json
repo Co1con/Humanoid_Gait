@@ -1,0 +1,205 @@
+{
+  "run_name": "g1_dwl",
+  "label": "Clock-RL",
+  "iterations": 5000,
+  "duration_h": 1.4144444444444444,
+  "mean_fps": 193235.6728,
+  "milestones": {
+    "1.4": 1143,
+    "1.7": 1153,
+    "2.5": 1289
+  },
+  "sustained_90pct_reward_iter": 1948,
+  "tail_stats": {
+    "Episode_Reward/track_lin_vel_xy": {
+      "mean": 0.8539527893066406,
+      "std": 0.003483617068705238,
+      "final": 0.8560284376144409
+    },
+    "Episode_Reward/track_ang_vel_z": {
+      "mean": 0.6028159623146057,
+      "std": 0.004272683919432013,
+      "final": 0.6110126972198486
+    },
+    "Episode_Reward/alive": {
+      "mean": 0.14992399793863295,
+      "std": 0.00019951771552995847,
+      "final": 0.15000085532665253
+    },
+    "Episode_Reward/base_linear_velocity": {
+      "mean": -0.027778178445994853,
+      "std": 0.0007639216389536933,
+      "final": -0.027279503643512726
+    },
+    "Episode_Reward/base_angular_velocity": {
+      "mean": -0.04280910623073578,
+      "std": 0.00039181100517024086,
+      "final": -0.04374189302325249
+    },
+    "Episode_Reward/joint_vel": {
+      "mean": -0.14079741895198822,
+      "std": 0.0026442084687117013,
+      "final": -0.14088982343673706
+    },
+    "Episode_Reward/joint_acc": {
+      "mean": -0.08942692902684211,
+      "std": 0.0011504153463049943,
+      "final": -0.0881011113524437
+    },
+    "Episode_Reward/action_rate": {
+      "mean": -0.31381170272827147,
+      "std": 0.0039030150066877538,
+      "final": -0.3113815486431122
+    },
+    "Episode_Reward/dof_pos_limits": {
+      "mean": -0.0019003697400912642,
+      "std": 0.0001847273583153304,
+      "final": -0.0016934226732701063
+    },
+    "Episode_Reward/energy": {
+      "mean": -0.005979088140651584,
+      "std": 0.00015207520593377478,
+      "final": -0.006117332726716995
+    },
+    "Episode_Reward/joint_deviation_arms": {
+      "mean": -0.12468685519695281,
+      "std": 0.0007158079973717784,
+      "final": -0.12508058547973633
+    },
+    "Episode_Reward/joint_deviation_waists": {
+      "mean": -0.04144530774652958,
+      "std": 0.000858472742072498,
+      "final": -0.043125223368406296
+    },
+    "Episode_Reward/joint_deviation_legs": {
+      "mean": -0.09684347116947174,
+      "std": 0.0014366425362496054,
+      "final": -0.09341704845428467
+    },
+    "Episode_Reward/flat_orientation_l2": {
+      "mean": -0.0110952757447958,
+      "std": 0.0003710063514916117,
+      "final": -0.01061062328517437
+    },
+    "Episode_Reward/base_height": {
+      "mean": -0.014028085369616746,
+      "std": 0.0008402681340742733,
+      "final": -0.015153742395341396
+    },
+    "Episode_Reward/feet_slide": {
+      "mean": -0.033006636805832386,
+      "std": 0.0014931529544676752,
+      "final": -0.034690339118242264
+    },
+    "Episode_Reward/undesired_contacts": {
+      "mean": -2.1111111345817336e-07,
+      "std": 2.6762328222211274e-06,
+      "final": 0.0
+    },
+    "Episode_Reward/periodic_foot_contact": {
+      "mean": 1.1544125475883484,
+      "std": 0.0019892518965517287,
+      "final": 1.1564905643463135
+    },
+    "Episode_Reward/periodic_swing_height": {
+      "mean": 0.3039892796278,
+      "std": 0.0033177722968893444,
+      "final": 0.29817792773246765
+    },
+    "Episode_Reward/shoulder_hip_coordination": {
+      "mean": 0.2715546686649323,
+      "std": 0.003772485933879215,
+      "final": 0.2703248858451843
+    },
+    "Curriculum/forward_velocity": {
+      "mean": 2.5,
+      "std": 0.0,
+      "final": 2.5
+    },
+    "Metrics/success_rate": {
+      "mean": 0.8940610032081604,
+      "std": 0.044828964215619986,
+      "final": 0.9409236907958984
+    },
+    "Metrics/base_velocity/error_vel_xy": {
+      "mean": 0.19299848145246506,
+      "std": 0.0034652244476276687,
+      "final": 0.19199258089065552
+    },
+    "Metrics/base_velocity/error_vel_yaw": {
+      "mean": 0.376894451379776,
+      "std": 0.0042216636965603325,
+      "final": 0.36881598830223083
+    },
+    "Episode_Termination/time_out": {
+      "mean": 0.9985604746341705,
+      "std": 0.0005186320396805725,
+      "final": 0.9982198476791382
+    },
+    "Episode_Termination/base_height": {
+      "mean": 6.903076178059564e-05,
+      "std": 8.52741713594817e-05,
+      "final": 0.00019327799964230508
+    },
+    "Episode_Termination/bad_orientation": {
+      "mean": 0.0013857422065921127,
+      "std": 0.0005027611773796253,
+      "final": 0.001708984375
+    },
+    "Loss/value": {
+      "mean": 0.007648770876228809,
+      "std": 0.0006681772248678335,
+      "final": 0.00816239882260561
+    },
+    "Loss/surrogate": {
+      "mean": 0.0010729471816302975,
+      "std": 0.0007908054503343057,
+      "final": 0.000990852015092969
+    },
+    "Loss/entropy": {
+      "mean": 4.084297100067139,
+      "std": 0.20202272960592635,
+      "final": 3.8065474033355713
+    },
+    "Loss/symmetry": {
+      "mean": 0.0001013742089853622,
+      "std": 9.161252216469483e-06,
+      "final": 0.00011035255738534033
+    },
+    "Loss/learning_rate": {
+      "mean": 0.00014736937690759078,
+      "std": 3.639582758822052e-05,
+      "final": 0.00011390625149942935
+    },
+    "Policy/mean_std": {
+      "mean": 0.3080719962120056,
+      "std": 0.0018483500346508496,
+      "final": 0.3057669997215271
+    },
+    "Perf/total_fps": {
+      "mean": 195588.588,
+      "std": 504.4160527342483,
+      "final": 194964.0
+    },
+    "Perf/collection_time": {
+      "mean": 0.6890125026702881,
+      "std": 0.0023440683344772874,
+      "final": 0.6867930889129639
+    },
+    "Perf/learning_time": {
+      "mean": 0.3162037239074707,
+      "std": 0.001319233608247611,
+      "final": 0.32163524627685547
+    },
+    "Train/mean_reward": {
+      "mean": 47.84608190917969,
+      "std": 0.41622240147769857,
+      "final": 48.6724967956543
+    },
+    "Train/mean_episode_length": {
+      "mean": 999.3930002441406,
+      "std": 1.7218815511296572,
+      "final": 1000.0
+    }
+  }
+}
